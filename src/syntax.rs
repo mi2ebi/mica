@@ -1,0 +1,119 @@
+use crate::{ast::Attrs, chars::is_punct};
+
+pub(crate) fn parse_dest(src: &str, at: usize) -> Option<(String, usize)> {
+    let bytes = src.as_bytes();
+    if bytes.get(at) != Some(&b'(') {
+        return None;
+    }
+    let angle = bytes.get(at + 1) == Some(&b'<');
+    let mut i = at + 1 + usize::from(angle);
+    let mut depth = 0;
+    let mut dest = String::new();
+    while i < bytes.len() {
+        match bytes[i] {
+            b'\\' => {
+                if let Some(ch) = src[i + 1 ..].chars().next()
+                    && is_punct(ch)
+                {
+                    dest.push(ch);
+                    i += 1 + ch.len_utf8();
+                    continue;
+                }
+                dest.push('\\');
+                i += 1;
+            }
+            b'>' if angle => {
+                i += 1;
+                return (bytes.get(i) == Some(&b')')).then_some((dest, i + 1));
+            }
+            b'(' if !angle => {
+                depth += 1;
+                dest.push('(');
+                i += 1;
+            }
+            b')' if !angle => {
+                if depth == 0 {
+                    return Some((dest, i + 1));
+                }
+                depth -= 1;
+                dest.push(')');
+                i += 1;
+            }
+            b'\n' | b'\r' if angle => return None,
+            b' ' | b'\t' | b'\n' | b'\r' if !angle => return None,
+            _ => {
+                let ch = src[i ..].chars().next()?;
+                dest.push(ch);
+                i += ch.len_utf8();
+            }
+        }
+    }
+    None
+}
+
+const fn is_attr_atom(c: char) -> bool {
+    !c.is_whitespace() && !matches!(c, '}' | '"' | '\'' | '=' | '<' | '>' | '`')
+}
+
+fn parse_value(s: &str) -> Option<(String, &str)> {
+    if let q @ ('\'' | '"') = s.chars().next()? {
+        let body = &s[1 ..];
+        let end = body.find([q, '\n', '\r'])?;
+        body[end ..].starts_with(q).then(|| (body[.. end].to_string(), &body[end + 1 ..]))
+    } else {
+        let len = s.find(|c: char| !is_attr_atom(c)).unwrap_or(s.len());
+        (len > 0).then(|| (s[.. len].to_string(), &s[len ..]))
+    }
+}
+
+pub(crate) fn parse_attrs(src: &str, at: usize) -> Option<(Attrs, usize)> {
+    let mut rest = src[at ..].strip_prefix('{')?;
+    if rest.starts_with('=') {
+        return None; // reserved for directives
+    }
+    let mut attrs = Attrs::default();
+    let mut count = 0;
+    loop {
+        rest = rest.trim_start_matches([' ', '\t']);
+        if let Some(after) = rest.strip_prefix('}') {
+            return (count > 0).then(|| (attrs, src.len() - after.len()));
+        }
+        let first = rest.chars().next()?;
+        if first == '#' || first == '.' {
+            let body = &rest[1 ..];
+            let len = body.find(|c: char| !is_attr_atom(c)).unwrap_or(body.len());
+            if len == 0 {
+                return None;
+            }
+            let name = body[.. len].to_string();
+            if first == '#' {
+                attrs.id = Some(name);
+            } else {
+                attrs.classes.push(name);
+            }
+            rest = &body[len ..];
+        } else {
+            if !(first.is_alphabetic() || first == '_' || first == ':') {
+                return None;
+            }
+            let klen = rest
+                .find(|c: char| !(c.is_alphanumeric() || matches!(c, '_' | ':' | '.' | '-')))
+                .unwrap_or(rest.len());
+            let key = rest[.. klen].to_string();
+            rest = &rest[klen ..];
+            let value = match rest.strip_prefix('=') {
+                Some(r) => {
+                    let (v, tail) = parse_value(r)?;
+                    rest = tail;
+                    Some(v)
+                }
+                None => None,
+            };
+            attrs.rest.push((key, value));
+        }
+        count += 1;
+        if !rest.starts_with([' ', '\t', '}']) {
+            return None;
+        }
+    }
+}

@@ -1,0 +1,87 @@
+use std::fmt::Write as _;
+
+use crate::ast::{
+    Attrs,
+    Inline::{self, Code, HardBreak, SoftBreak, Styled, Text},
+    Style,
+};
+
+impl Style {
+    pub(crate) const fn tag(self) -> &'static str {
+        match self {
+            Self::B => "b",
+            Self::Strong => "strong",
+            Self::I => "i",
+            Self::Em => "em",
+            Self::Sup => "sup",
+            Self::Ins => "ins",
+            Self::U => "u",
+            Self::Sub => "sub",
+            Self::Del => "del",
+            Self::Dfn => "dfn",
+        }
+    }
+}
+
+pub(crate) fn escape_html(s: &str) -> String {
+    s.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;").replace('"', "&quot;")
+}
+
+pub(crate) fn render_inline(nodes: &[Inline]) -> String {
+    nodes
+        .iter()
+        .map(|n| match n {
+            Text(t) => escape_html(t),
+            Code { text, attrs } => {
+                format!("<code{}>{}</code>", render_attrs(attrs), escape_html(text))
+            }
+            SoftBreak => "\n".into(),
+            HardBreak => "<br />\n".into(),
+            Styled { style, kids, attrs } => {
+                format!(
+                    "<{t}{}>{}</{t}>",
+                    render_attrs(attrs),
+                    render_inline(kids),
+                    t = style.tag(),
+                )
+            }
+            Inline::Link { href, kids, attrs } => {
+                format!(
+                    r#"<a href="{}"{}>{}</a>"#,
+                    escape_html(href),
+                    render_attrs(attrs),
+                    render_inline(kids)
+                )
+            }
+            Inline::Image { src, alt, attrs } => {
+                format!(
+                    r#"<img src="{}" alt="{}"{} />"#,
+                    escape_html(src),
+                    escape_html(alt),
+                    render_attrs(attrs)
+                )
+            }
+            Inline::Span { kids, attrs } => {
+                format!("<span{}>{}</span>", render_attrs(attrs), render_inline(kids))
+            }
+        })
+        .collect::<String>()
+}
+
+pub(crate) fn render_attrs(attrs: &Attrs) -> String {
+    let mut s = String::new();
+    if let Some(ref id) = attrs.id {
+        s.push_str(&(r#" id=""#.to_string() + &escape_html(id) + r#"""#));
+    }
+    if !attrs.classes.is_empty() {
+        s.push_str(&(r#" class=""#.to_string() + &escape_html(&attrs.classes.join(" ")) + r#"""#));
+    }
+    for (k, v) in &attrs.rest {
+        if let Some(v) = v {
+            let _ = write!(s, r#" {k}="{}""#, escape_html(v));
+        } else {
+            s.push_str(&(" ".to_string() + k));
+        }
+    }
+    s
+}
