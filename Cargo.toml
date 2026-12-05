@@ -2,6 +2,7 @@
 name = "mica"
 version = "0.1.0"
 edition = "2024"
+license = "MIT"
 
 [dependencies]
 icu_properties = "2.4.0"
