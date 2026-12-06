@@ -5,6 +5,13 @@ use crate::{
 };
 
 fn can_pair(src: &str, open: &DelimRun, close: &DelimRun) -> bool {
+    let both = |r: &DelimRun| r.flank.opens && r.flank.closes;
+    if (both(open) || both(close))
+        && (open.orig_len + close.orig_len) % 3 == 0
+        && !(open.orig_len % 3 == 0 && close.orig_len % 3 == 0)
+    {
+        return false;
+    }
     open.ch == close.ch
         && open.flank.opens
         && close.flank.closes

@@ -1,3 +1,5 @@
+//! Renders AST nodes into HTML.
+
 use std::fmt::Write as _;
 
 use crate::ast::{

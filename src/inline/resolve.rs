@@ -9,8 +9,8 @@ use crate::{
     token::{
         Token,
         TokenKind::{
-            Backslash, Backticks, CloseBracket, CommentStart, Delim, Escape, HardBreak, ImageOpen,
-            Newline, OpenBrace, OpenBracket, Text,
+            Backslash, Backticks, Bare, CloseBracket, CommentStart, Dashes, Delim, Escape,
+            HardBreak, Hashes, ImageOpen, Newline, OpenBrace, OpenBracket, Text,
         },
     },
 };
@@ -36,6 +36,15 @@ fn skip_to(
     }
 }
 
+fn attrs_at(src: &str, toks: &[Token], pairs: &[CodeSpan], at: usize) -> Option<(Attrs, usize)> {
+    let (attrs, end) = parse_attrs(src, at)?;
+    let crossed = pairs.iter().any(|p| {
+        let open = toks[p.open].loc.start;
+        open >= at && open < end && toks[p.close].loc.end > end
+    });
+    (!crossed).then_some((attrs, end))
+}
+
 pub(crate) fn resolve_leaf(src: &str, toks: &[Token]) -> Vec<Inline> {
     let pairs = pair_code_spans(toks);
     let mut out = vec![];
@@ -56,9 +65,11 @@ pub(crate) fn resolve_leaf(src: &str, toks: &[Token]) -> Vec<Inline> {
 
         let t = &toks[i];
         match t.kind {
-            Escape => push_text_item(&mut out, &src[t.loc.start + 1 .. t.loc.end]),
+            Backticks | Text | CommentStart | Hashes | Dashes | Bare => {
+                push_text_item(&mut out, &src[t.loc.start .. t.loc.end]);
+            }
             Backslash => {}
-            Backticks => push_text_item(&mut out, &src[t.loc.start .. t.loc.end]),
+            Escape => push_text_item(&mut out, &src[t.loc.start + 1 .. t.loc.end]),
             HardBreak => {
                 out.push(Pending::Node(Inline::HardBreak));
                 i += 1;
@@ -72,12 +83,10 @@ pub(crate) fn resolve_leaf(src: &str, toks: &[Token]) -> Vec<Inline> {
                 out.push(Pending::Delims(DelimRun {
                     ch: d.ch,
                     flank: d.flank,
+                    orig_len: t.loc.end - t.loc.start,
                     len: t.loc.end - t.loc.start,
                     loc: t.loc,
                 }));
-            }
-            Text | CommentStart => {
-                push_text_item(&mut out, &src[t.loc.start .. t.loc.end]);
             }
             OpenBracket => out.push(Pending::Open { image: false, active: true, loc: t.loc }),
             ImageOpen => out.push(Pending::Open { image: true, active: true, loc: t.loc }),
@@ -120,7 +129,10 @@ pub(crate) fn resolve_leaf(src: &str, toks: &[Token]) -> Vec<Inline> {
                     skip_to(src, toks, &pairs, &mut i, &mut p, &mut out, end);
                     continue;
                 }
-                if dest.is_none() && !image && parse_attrs(src, t.loc.end).is_some() {
+                if dest.is_none()
+                    && !image
+                    && attrs_at(src, toks, &pairs[p ..], t.loc.end).is_some()
+                {
                     out.push(Pending::Node(Inline::Span { kids: inner, attrs: Attrs::default() }));
                 } else {
                     push_text_item(&mut out, if image { "![" } else { "[" });
@@ -129,16 +141,10 @@ pub(crate) fn resolve_leaf(src: &str, toks: &[Token]) -> Vec<Inline> {
                 }
             }
             OpenBrace => {
-                if let Some((attrs, end)) = parse_attrs(src, t.loc.start) {
-                    let has_code_opener = pairs[p ..].iter().any(|pair| {
-                        let start = toks[pair.open].loc.start;
-                        start >= t.loc.start && start < end
-                    });
-                    if !has_code_opener {
-                        out.push(Pending::Attrs { attrs, raw: src[t.loc.start .. end].into() });
-                        skip_to(src, toks, &pairs, &mut i, &mut p, &mut out, end);
-                        continue;
-                    }
+                if let Some((attrs, end)) = attrs_at(src, toks, &pairs[p ..], t.loc.start) {
+                    out.push(Pending::Attrs { attrs, raw: src[t.loc.start .. end].into() });
+                    skip_to(src, toks, &pairs, &mut i, &mut p, &mut out, end);
+                    continue;
                 }
                 push_text_item(&mut out, "{");
             }

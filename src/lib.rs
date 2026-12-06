@@ -1,4 +1,5 @@
 mod ast;
+mod block;
 mod chars;
 mod delims;
 mod diag;

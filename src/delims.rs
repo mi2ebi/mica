@@ -1,3 +1,5 @@
+//! Information about delimiters.
+
 use crate::{
     ast::Style,
     chars::{is_boundary, is_word},

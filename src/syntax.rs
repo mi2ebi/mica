@@ -1,3 +1,5 @@
+//! Parsers that are reused in many places.
+
 use crate::{ast::Attrs, chars::is_punct};
 
 pub(crate) fn parse_dest(src: &str, at: usize) -> Option<(String, usize)> {

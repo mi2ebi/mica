@@ -1,3 +1,5 @@
+//! Tokens.
+
 use crate::loc::Loc;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -14,6 +16,9 @@ pub(crate) enum TokenKind {
     ImageOpen,
     CloseBracket,
     OpenBrace,
+    Hashes,
+    Dashes,
+    Bare,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

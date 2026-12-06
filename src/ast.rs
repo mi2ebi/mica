@@ -1,3 +1,5 @@
+//! Types for parsed document structure.
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Style {
     B,
@@ -18,11 +20,6 @@ pub struct Attrs {
     pub(crate) classes: Vec<String>,
     pub(crate) rest: Vec<(String, Option<String>)>,
 }
-impl Attrs {
-    pub(crate) const fn is_empty(&self) -> bool {
-        self.id.is_none() && self.classes.is_empty() && self.rest.is_empty()
-    }
-}
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Inline {
@@ -35,6 +32,7 @@ pub enum Inline {
     Image { src: String, alt: String, attrs: Attrs },
     Span { kids: Vec<Self>, attrs: Attrs },
 }
+
 impl Inline {
     pub(crate) fn attach(&mut self, attrs: Attrs) -> bool {
         match self {
@@ -79,4 +77,36 @@ pub(crate) fn plain_text(kids: &[Inline]) -> String {
     let mut s = String::new();
     plain_text_into(kids, &mut s);
     s
+}
+
+pub(crate) fn trim_edges(kids: &mut Vec<Inline>) {
+    let remove_first = match kids.first_mut() {
+        Some(Inline::Text(text)) => {
+            let start = text.trim_start().len();
+            text.drain(.. text.len() - start);
+            text.is_empty()
+        }
+        _ => false,
+    };
+    if remove_first {
+        kids.remove(0);
+    }
+    let remove_last = match kids.last_mut() {
+        Some(Inline::Text(text)) => {
+            let end = text.trim_end().len();
+            text.truncate(end);
+            text.is_empty()
+        }
+        _ => false,
+    };
+    if remove_last {
+        kids.pop();
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum Block {
+    Para { bare: bool, kids: Vec<Inline>, attrs: Attrs },
+    Heading { level: u8, kids: Vec<Inline>, attrs: Attrs },
+    HRule { attrs: Attrs },
 }

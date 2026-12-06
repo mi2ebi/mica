@@ -13,6 +13,7 @@ pub(crate) struct CodeSpan {
     pub(crate) close: usize,
 }
 impl CodeSpan {
+    #[expect(dead_code, reason = "unused")]
     pub(crate) const fn loc(self, toks: &[Token]) -> Loc {
         Loc { start: toks[self.open].loc.end, end: toks[self.close].loc.start }
     }

@@ -22,6 +22,7 @@ pub(crate) enum Pending {
 pub(crate) struct DelimRun {
     pub(crate) ch: char,
     pub(crate) flank: Flank,
+    pub(crate) orig_len: usize,
     pub(crate) len: usize, // # delimiter chars left
     pub(crate) loc: Loc,
 }

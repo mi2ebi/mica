@@ -100,6 +100,8 @@ fn emphasis() {
         ("a;;b;;c", vec![t("a;;b;;c")]),
         ("x;y;z", vec![t("x;y;z")]),
         ("(^^) (^^)", vec![t("("), styled(Ins, vec![t(") (")]), t(")")]),
+        ("^^a^b^^^", vec![styled(Ins, vec![t("a"), styled(Sup, vec![t("b")])])]),
+        ("*foo**bar*", vec![styled(B, vec![t("foo**bar")])]),
     ];
     for (src, want) in cases {
         assert_eq!(resolve_leaf(src, &lex(src)), want, "input {src:?}");
@@ -170,6 +172,8 @@ fn attrs() {
         ("[a]{}", vec![t("[a]{}")]),
         ("{.x}", vec![t("{.x}")]),
         ("*a{.x}*", vec![styled(B, vec![t("a{.x}")])]),
+        ("[a]{title=\"`code`\"}", vec![at(span(vec![t("a")]), kv("title", Some("`code`")))]),
+        ("*a*{k='`'} b`", vec![styled(B, vec![t("a")]), t("{k='"), code("'} b")]),
     ];
     for (src, want) in cases {
         assert_eq!(resolve_leaf(src, &lex(src)), want, "input {src:?}");
