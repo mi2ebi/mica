@@ -2,7 +2,7 @@
 
 use crate::loc::Loc;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum TokenKind {
     Text,
     Escape,
@@ -19,6 +19,10 @@ pub(crate) enum TokenKind {
     Hashes,
     Dashes,
     Bare,
+    Indent,
+    FenceOpen,
+    FenceClose,
+    Raw,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -39,7 +43,7 @@ pub(crate) struct DelimInfo {
     pub(crate) flank: Flank,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Token {
     pub(crate) kind: TokenKind,
     pub(crate) loc: Loc,

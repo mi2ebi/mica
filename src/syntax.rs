@@ -1,7 +1,17 @@
 //! Parsers that are reused in many places.
 
-use crate::{ast::Attrs, chars::is_punct};
+use crate::{
+    ast::Attrs,
+    chars::{is_punct, is_sp, trim_sp, trim_sp_start},
+};
 
+pub(crate) fn crosses_comment(src: &str, start: usize, end: usize) -> bool {
+    // todo: slightly too strict: %% inside a code span in a quoted value should
+    // survive
+    src[start .. end].contains("%%")
+}
+
+// ascii space check is intentional
 pub(crate) fn parse_dest(src: &str, at: usize) -> Option<(String, usize)> {
     let bytes = src.as_bytes();
     if bytes.get(at) != Some(&b'(') {
@@ -26,7 +36,10 @@ pub(crate) fn parse_dest(src: &str, at: usize) -> Option<(String, usize)> {
             }
             b'>' if angle => {
                 i += 1;
-                return (bytes.get(i) == Some(&b')')).then_some((dest, i + 1));
+                return (bytes.get(i) == Some(&b')'))
+                    .then_some(i + 1)
+                    .filter(|&end| !crosses_comment(src, at, end))
+                    .map(|end| (dest, end));
             }
             b'(' if !angle => {
                 depth += 1;
@@ -35,7 +48,8 @@ pub(crate) fn parse_dest(src: &str, at: usize) -> Option<(String, usize)> {
             }
             b')' if !angle => {
                 if depth == 0 {
-                    return Some((dest, i + 1));
+                    let end = i + 1;
+                    return (!crosses_comment(src, at, end)).then_some((dest, end));
                 }
                 depth -= 1;
                 dest.push(')');
@@ -53,6 +67,7 @@ pub(crate) fn parse_dest(src: &str, at: usize) -> Option<(String, usize)> {
     None
 }
 
+// unicode space check is intentional
 const fn is_attr_atom(c: char) -> bool {
     !c.is_whitespace() && !matches!(c, '}' | '"' | '\'' | '=' | '<' | '>' | '`')
 }
@@ -118,4 +133,33 @@ pub(crate) fn parse_attrs(src: &str, at: usize) -> Option<(Attrs, usize)> {
             return None;
         }
     }
+}
+
+pub(crate) fn parse_fence_info(text: &str) -> (Option<String>, Attrs) {
+    let text = trim_sp(text);
+    if text.is_empty() {
+        return (None, Attrs::default());
+    }
+    let (lang, rest) = if text.starts_with('{') {
+        (None, text)
+    } else {
+        let end = text.find(|c: char| is_sp(c) || c == '{').unwrap_or(text.len());
+        (Some(text[.. end].to_string()), &text[end ..])
+    };
+    let rest = trim_sp_start(rest);
+    if rest.is_empty() {
+        return (lang, Attrs::default());
+    }
+    if rest.starts_with("{=") {
+        // todo: handle directives.
+        return (lang, Attrs::default());
+    }
+    if let Some((attrs, end)) = parse_attrs(rest, 0) {
+        if !trim_sp(&rest[end ..]).is_empty() {
+            // todo: emit a diagnostic for trailing fence info.
+        }
+        return (lang, attrs);
+    }
+    // todo: emit a diagnostic for unrecognized fence info.
+    (lang, Attrs::default())
 }

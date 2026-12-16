@@ -8,7 +8,7 @@ use crate::{
         DelimInfo, Token,
         TokenKind::{
             self, Backslash, Backticks, Bare, CloseBracket, CommentStart, Dashes, Delim, Escape,
-            HardBreak, Hashes, ImageOpen, Newline, OpenBrace, OpenBracket, Text,
+            HardBreak, Hashes, ImageOpen, Indent, Newline, OpenBrace, OpenBracket, Text,
         },
     },
 };
@@ -31,11 +31,24 @@ pub(crate) fn lex(src: &str) -> Vec<Token> {
     let mut iter = src.char_indices().peekable();
     let mut at_line_start = true;
     while let Some((i, c)) = iter.next() {
+        if at_line_start && matches!(c, ' ' | '\t') {
+            let mut end = i + c.len_utf8();
+            while let Some(&(j, d)) = iter.peek() {
+                if !matches!(d, ' ' | '\t') {
+                    break;
+                }
+                iter.next();
+                end = j + d.len_utf8();
+            }
+            toks.push(Token::new(Indent, Loc::new(i, end)));
+            continue;
+        }
         if delim_class(c).is_some() {
             let end = run_end(src, i, c);
             if !valid_run(c, end - i) {
                 text_start.get_or_insert(i);
                 while iter.next_if(|&(j, _)| j < end).is_some() {}
+                at_line_start = false;
                 continue;
             }
         }
@@ -44,7 +57,10 @@ pub(crate) fn lex(src: &str) -> Vec<Token> {
                 Some(&(_, '`')) => Some((Backslash, i + 1)),
                 Some(&(_, d)) if is_punct(d) => Some((Escape, i + 1 + d.len_utf8())),
                 Some(&(_, '\n' | '\r')) => Some((HardBreak, i + 1)),
-                _ => None,
+                _ => {
+                    let rest = src[i + 1 ..].trim_start_matches([' ', '\t']);
+                    rest.starts_with("%%").then_some((HardBreak, i + 1))
+                }
             },
             '\n' => Some((Newline, i + 1)),
             '\r' => Some((Newline, if src[i + 1 ..].starts_with('\n') { i + 2 } else { i + 1 })),
@@ -57,14 +73,8 @@ pub(crate) fn lex(src: &str) -> Vec<Token> {
             ']' => Some((CloseBracket, i + 1)),
             '!' if src[i + 1 ..].starts_with('[') => Some((ImageOpen, i + 2)),
             '{' => Some((OpenBrace, i + 1)),
-            '#' if at_line_start => {
-                let end = run_end(src, i, c);
-                Some((Hashes, end))
-            }
-            '-' if at_line_start => {
-                let end = run_end(src, i, c);
-                Some((Dashes, end))
-            }
+            '#' if at_line_start => Some((Hashes, run_end(src, i, c))),
+            '-' if at_line_start => Some((Dashes, run_end(src, i, c))),
             '<' if at_line_start && src[i + 1 ..].starts_with('>') => Some((Bare, i + 2)),
             _ => delim_class(c).map(|class| {
                 let end = run_end(src, i, c);

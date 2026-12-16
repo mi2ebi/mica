@@ -51,6 +51,7 @@ fn code_spans() {
         ("\\``a`", &["a"]),
         ("`a\nb`", &["a b"]),
         ("`a\r\nb`", &["a b"]),
+        ("` \u{a0} `", &["\u{a0}"]),
     ];
     for (src, want) in cases {
         assert_eq!(span_contents(src), *want, "input {src:?}");

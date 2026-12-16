@@ -3,10 +3,12 @@ use std::{
     path::{Path, PathBuf},
 };
 
+mod block;
 mod chars;
 mod corpus;
 mod inline;
 mod lexer;
+mod robust;
 
 pub(crate) struct Case {
     pub(crate) path: PathBuf,

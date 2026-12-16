@@ -3,7 +3,7 @@
 use std::fmt::Write as _;
 
 use crate::ast::{
-    Attrs,
+    Attrs, Block,
     Inline::{self, Code, HardBreak, SoftBreak, Styled, Text},
     Style,
 };
@@ -86,4 +86,29 @@ pub(crate) fn render_attrs(attrs: &Attrs) -> String {
         }
     }
     s
+}
+
+pub(crate) fn render_blocks(blocks: &[Block]) -> String {
+    blocks
+        .iter()
+        .map(|b| match b {
+            Block::Para { bare: true, kids, .. } => format!("{}\n", render_inline(kids)),
+            Block::Para { kids, attrs, .. } => {
+                format!("<p{}>{}</p>\n", render_attrs(attrs), render_inline(kids))
+            }
+            Block::Heading { level, kids, attrs } => {
+                format!("<h{level}{}>{}</h{level}>\n", render_attrs(attrs), render_inline(kids))
+            }
+            Block::HRule { attrs } => format!("<hr{} />\n", render_attrs(attrs)),
+            Block::Code { lang, text, attrs } => format!(
+                "<pre{}><code{}>{}</code></pre>\n",
+                render_attrs(attrs),
+                lang.as_ref().map_or_else(String::new, |lang| format!(
+                    " class=\"language-{}\"",
+                    escape_html(lang)
+                )),
+                escape_html(text)
+            ),
+        })
+        .collect()
 }

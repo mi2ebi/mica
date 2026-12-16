@@ -5,12 +5,13 @@ use crate::{
         emphasis::process_runs,
         pending::{DelimRun, Pending, push_text_item},
     },
-    syntax::{parse_attrs, parse_dest},
+    syntax::{crosses_comment, parse_attrs, parse_dest},
     token::{
         Token,
         TokenKind::{
             Backslash, Backticks, Bare, CloseBracket, CommentStart, Dashes, Delim, Escape,
-            HardBreak, Hashes, ImageOpen, Newline, OpenBrace, OpenBracket, Text,
+            FenceClose, FenceOpen, HardBreak, Hashes, ImageOpen, Indent, Newline, OpenBrace,
+            OpenBracket, Raw, Text,
         },
     },
 };
@@ -36,13 +37,18 @@ fn skip_to(
     }
 }
 
-fn attrs_at(src: &str, toks: &[Token], pairs: &[CodeSpan], at: usize) -> Option<(Attrs, usize)> {
+pub(crate) fn attrs_at(
+    src: &str,
+    toks: &[Token],
+    pairs: &[CodeSpan],
+    at: usize,
+) -> Option<(Attrs, usize)> {
     let (attrs, end) = parse_attrs(src, at)?;
-    let crossed = pairs.iter().any(|p| {
-        let open = toks[p.open].loc.start;
-        open >= at && open < end && toks[p.close].loc.end > end
-    });
-    (!crossed).then_some((attrs, end))
+    let lo = pairs.partition_point(|p| toks[p.open].loc.start < at);
+    let hi = pairs.partition_point(|p| toks[p.open].loc.start < end);
+    let crossed =
+        pairs.get(lo .. hi).and_then(|ps| ps.last()).is_some_and(|p| toks[p.close].loc.end > end);
+    (!crossed && !crosses_comment(src, at, end)).then_some((attrs, end))
 }
 
 pub(crate) fn resolve_leaf(src: &str, toks: &[Token]) -> Vec<Inline> {
@@ -65,10 +71,11 @@ pub(crate) fn resolve_leaf(src: &str, toks: &[Token]) -> Vec<Inline> {
 
         let t = &toks[i];
         match t.kind {
-            Backticks | Text | CommentStart | Hashes | Dashes | Bare => {
+            Backticks | Text | CommentStart | Hashes | Dashes | Bare | FenceOpen | FenceClose
+            | Raw => {
                 push_text_item(&mut out, &src[t.loc.start .. t.loc.end]);
             }
-            Backslash => {}
+            Backslash | Indent => {}
             Escape => push_text_item(&mut out, &src[t.loc.start + 1 .. t.loc.end]),
             HardBreak => {
                 out.push(Pending::Node(Inline::HardBreak));

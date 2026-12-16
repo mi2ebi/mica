@@ -1,5 +1,7 @@
 //! Types for parsed document structure.
 
+use crate::chars::{trim_sp_end, trim_sp_start};
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Style {
     B,
@@ -19,6 +21,13 @@ pub struct Attrs {
     pub(crate) id: Option<String>,
     pub(crate) classes: Vec<String>,
     pub(crate) rest: Vec<(String, Option<String>)>,
+}
+impl Attrs {
+    pub(crate) fn merge(&mut self, other: Self) {
+        self.classes.extend(other.classes);
+        self.id = other.id.or_else(|| self.id.take());
+        self.rest.extend(other.rest);
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -82,7 +91,7 @@ pub(crate) fn plain_text(kids: &[Inline]) -> String {
 pub(crate) fn trim_edges(kids: &mut Vec<Inline>) {
     let remove_first = match kids.first_mut() {
         Some(Inline::Text(text)) => {
-            let start = text.trim_start().len();
+            let start = trim_sp_start(text).len();
             text.drain(.. text.len() - start);
             text.is_empty()
         }
@@ -93,7 +102,7 @@ pub(crate) fn trim_edges(kids: &mut Vec<Inline>) {
     }
     let remove_last = match kids.last_mut() {
         Some(Inline::Text(text)) => {
-            let end = text.trim_end().len();
+            let end = trim_sp_end(text).len();
             text.truncate(end);
             text.is_empty()
         }
@@ -109,4 +118,5 @@ pub(crate) enum Block {
     Para { bare: bool, kids: Vec<Inline>, attrs: Attrs },
     Heading { level: u8, kids: Vec<Inline>, attrs: Attrs },
     HRule { attrs: Attrs },
+    Code { lang: Option<String>, text: String, attrs: Attrs },
 }
