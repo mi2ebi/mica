@@ -6,6 +6,7 @@ use std::{
 mod block;
 mod chars;
 mod corpus;
+mod diag;
 mod inline;
 mod lexer;
 mod robust;

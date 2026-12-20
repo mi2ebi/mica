@@ -5,4 +5,6 @@ edition = "2024"
 license = "MIT"
 
 [dependencies]
+annotate-snippets = "0.12.18"
+anstream = "1.0.1"
 icu_properties = "2.4.0"

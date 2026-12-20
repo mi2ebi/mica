@@ -51,9 +51,17 @@ pub(crate) fn attrs_at(
     (!crossed && !crosses_comment(src, at, end)).then_some((attrs, end))
 }
 
+#[derive(Clone, Copy)]
+struct Bracket {
+    out: usize,
+    generation: usize,
+}
+
 pub(crate) fn resolve_leaf(src: &str, toks: &[Token]) -> Vec<Inline> {
     let pairs = pair_code_spans(toks);
     let mut out = vec![];
+    let mut brackets: Vec<Bracket> = vec![];
+    let mut generation = 0_usize;
     let mut i @ mut p = 0;
     while i < toks.len() {
         if p < pairs.len() && pairs[p].open == i {
@@ -68,7 +76,6 @@ pub(crate) fn resolve_leaf(src: &str, toks: &[Token]) -> Vec<Inline> {
             p += 1;
             continue;
         }
-
         let t = &toks[i];
         match t.kind {
             Backticks | Text | CommentStart | Hashes | Dashes | Bare | FenceOpen | FenceClose
@@ -95,24 +102,32 @@ pub(crate) fn resolve_leaf(src: &str, toks: &[Token]) -> Vec<Inline> {
                     loc: t.loc,
                 }));
             }
-            OpenBracket => out.push(Pending::Open { image: false, active: true, loc: t.loc }),
-            ImageOpen => out.push(Pending::Open { image: true, active: true, loc: t.loc }),
+            OpenBracket | ImageOpen => {
+                let image = t.kind == ImageOpen;
+                let out_index = out.len();
+                out.push(Pending::Open { image });
+                brackets.push(Bracket { out: out_index, generation });
+            }
             CloseBracket => {
-                let open = (0 .. out.len()).rev().find_map(|j| match &out[j] {
-                    Pending::Open { image, active, loc } => Some((j, *image, *active, *loc)),
-                    _ => None,
-                });
-                let Some((j, image, active, _loc)) = open else {
+                let Some(open) = brackets.pop() else {
                     push_text_item(&mut out, "]");
                     i += 1;
                     continue;
                 };
+                let Some(Pending::Open { image }) = out.get(open.out) else {
+                    debug_assert!(false, "bracket stack points to a non-open item");
+                    push_text_item(&mut out, "]");
+                    i += 1;
+                    continue;
+                };
+                let image = *image;
+                let active = image || open.generation == generation;
                 let dest = if active && src[t.loc.end ..].starts_with('(') {
                     parse_dest(src, t.loc.end)
                 } else {
                     None
                 };
-                let inner = out.split_off(j + 1);
+                let inner = out.split_off(open.out + 1);
                 out.pop();
                 let inner = process_runs(src, inner);
                 if let Some((dest, end)) = dest {
@@ -126,20 +141,13 @@ pub(crate) fn resolve_leaf(src: &str, toks: &[Token]) -> Vec<Inline> {
                         Inline::Link { href: dest, kids: inner, attrs: Attrs::default() }
                     };
                     if !image {
-                        for item in &mut out {
-                            if let Pending::Open { image: false, active, .. } = item {
-                                *active = false;
-                            }
-                        }
+                        generation += 1;
                     }
                     out.push(Pending::Node(node));
                     skip_to(src, toks, &pairs, &mut i, &mut p, &mut out, end);
                     continue;
                 }
-                if dest.is_none()
-                    && !image
-                    && attrs_at(src, toks, &pairs[p ..], t.loc.end).is_some()
-                {
+                if !image && attrs_at(src, toks, &pairs[p ..], t.loc.end).is_some() {
                     out.push(Pending::Node(Inline::Span { kids: inner, attrs: Attrs::default() }));
                 } else {
                     push_text_item(&mut out, if image { "![" } else { "[" });

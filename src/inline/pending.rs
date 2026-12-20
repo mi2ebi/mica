@@ -10,8 +10,6 @@ pub(crate) enum Pending {
     Delims(DelimRun),
     Open {
         image: bool,
-        active: bool,
-        loc: Loc,
     },
     Attrs {
         attrs: Attrs,

@@ -1,8 +1,9 @@
 //! Parsers that are reused in many places.
 
 use crate::{
+    Diagnostic, Loc,
     ast::Attrs,
-    chars::{is_punct, is_sp, trim_sp, trim_sp_start},
+    chars::{is_punct, is_sp},
 };
 
 pub(crate) fn crosses_comment(src: &str, start: usize, end: usize) -> bool {
@@ -135,31 +136,62 @@ pub(crate) fn parse_attrs(src: &str, at: usize) -> Option<(Attrs, usize)> {
     }
 }
 
-pub(crate) fn parse_fence_info(text: &str) -> (Option<String>, Attrs) {
-    let text = trim_sp(text);
-    if text.is_empty() {
-        return (None, Attrs::default());
+pub(crate) fn parse_fence_info(
+    src: &str,
+    start: usize,
+    end: usize,
+) -> (Option<String>, Attrs, Option<Diagnostic>) {
+    let mut pos = start;
+    let mut end = end;
+    while pos < end && is_sp(src.as_bytes()[pos] as char) {
+        pos += 1;
     }
-    let (lang, rest) = if text.starts_with('{') {
-        (None, text)
+    while pos < end && is_sp(src.as_bytes()[end - 1] as char) {
+        end -= 1;
+    }
+    if pos == end {
+        return (None, Attrs::default(), None);
+    }
+    let (lang, lang_loc) = if src[pos .. end].starts_with('{') {
+        (None, None)
     } else {
-        let end = text.find(|c: char| is_sp(c) || c == '{').unwrap_or(text.len());
-        (Some(text[.. end].to_string()), &text[end ..])
+        let lang_start = pos;
+        let lang_end =
+            src[pos .. end].find(|c: char| is_sp(c) || c == '{').map_or(end, |i| pos + i);
+        let lang = src[pos .. lang_end].to_string();
+        pos = lang_end;
+        (Some(lang), Some(Loc::new(lang_start, lang_end)))
     };
-    let rest = trim_sp_start(rest);
-    if rest.is_empty() {
-        return (lang, Attrs::default());
+    while pos < end && is_sp(src.as_bytes()[pos] as char) {
+        pos += 1;
     }
-    if rest.starts_with("{=") {
-        // todo: handle directives.
-        return (lang, Attrs::default());
+    if pos == end {
+        return (lang, Attrs::default(), None);
     }
-    if let Some((attrs, end)) = parse_attrs(rest, 0) {
-        if !trim_sp(&rest[end ..]).is_empty() {
-            // todo: emit a diagnostic for trailing fence info.
-        }
-        return (lang, attrs);
+    if src[pos .. end].starts_with("{=") {
+        let diag = if let (Some(lang), Some(lang_loc)) = (lang.clone(), lang_loc) {
+            Some(Diagnostic::fence_lang_and_directive(
+                Loc { start: pos, end: src[pos .. end].find('}').map_or(end, |i| pos + i + 1) },
+                lang_loc,
+                &lang,
+            ))
+        } else {
+            None
+        };
+        return (lang, Attrs::default(), diag);
     }
-    // todo: emit a diagnostic for unrecognized fence info.
-    (lang, Attrs::default())
+    let Some((attrs, aend)) =
+        parse_attrs(src, pos).filter(|(_, aend)| *aend <= end && !crosses_comment(src, pos, *aend))
+    else {
+        return (
+            lang,
+            Attrs::default(),
+            Some(Diagnostic::unreadable_fence_info(Loc::new(pos, end))),
+        );
+    };
+    let trailing = src[aend .. end].find(|c: char| !is_sp(c)).map(|i| aend + i);
+    if let Some(trailing) = trailing {
+        return (lang, attrs, Some(Diagnostic::trailing_fence_info(Loc::new(trailing, end))));
+    }
+    (lang, attrs, None)
 }

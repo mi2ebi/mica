@@ -2,6 +2,7 @@
 
 use crate::{
     chars::trim_sp,
+    diag::Diagnostic,
     lines::split_lines,
     loc::Loc,
     token::{
@@ -25,20 +26,28 @@ fn whitespace_after(src: &str, line_toks: &[Token], from: usize) -> bool {
     trim_sp(&src[from .. last.loc.end]).is_empty()
 }
 
-pub(crate) fn opener(src: &str, line_toks: &[Token]) -> Option<(Kind, usize)> {
-    let first_idx = first_non_indent(line_toks)?;
-    let first = &line_toks[first_idx];
-    let len = first.loc.end - first.loc.start;
-    match first.kind {
-        Backticks if len >= 3 => {
-            let has_other_run = line_toks[first_idx + 1 ..].iter().any(|t| t.kind == Backticks);
-            (!has_other_run).then_some((Kind::Fence, len))
+pub(crate) fn opener(src: &str, toks: &[Token]) -> Option<(Kind, usize, Loc)> {
+    let first = first_non_indent(toks)?;
+    let token = &toks[first];
+    let run_len = token.loc.end - token.loc.start;
+    let loc = Loc::new(token.loc.start, token.loc.end);
+    let kind = match token.kind {
+        Backticks if run_len >= 3 => {
+            if toks[first + 1 ..].iter().any(|t| t.kind == Backticks) {
+                return None;
+            }
+            Kind::Fence
         }
-        CommentStart if len >= 3 => {
-            whitespace_after(src, line_toks, first.loc.end).then_some((Kind::BlockComment, len))
+        CommentStart if run_len >= 3 => {
+            let line_end = toks.last()?.loc.end;
+            if !trim_sp(&src[loc.end .. line_end]).is_empty() {
+                return None;
+            }
+            Kind::BlockComment
         }
-        _ => None,
-    }
+        _ => return None,
+    };
+    Some((kind, run_len, loc))
 }
 
 pub(crate) fn is_closer(src: &str, line_toks: &[Token], kind: Kind, n: usize) -> bool {
@@ -54,7 +63,9 @@ pub(crate) fn is_closer(src: &str, line_toks: &[Token], kind: Kind, n: usize) ->
     matches_kind && len == n && whitespace_after(src, line_toks, first.loc.end)
 }
 
-pub(crate) fn mask_verbatim(src: &str, toks: &[Token]) -> Vec<Token> {
+/// Replaces block verbatim regions and comments with tokens that can be treated
+/// as opaque later.
+pub(crate) fn mask_verbatim(src: &str, toks: &[Token], diags: &mut Vec<Diagnostic>) -> Vec<Token> {
     let lines = split_lines(toks);
     let mut out = Vec::with_capacity(toks.len());
     let mut n = 0;
@@ -62,7 +73,7 @@ pub(crate) fn mask_verbatim(src: &str, toks: &[Token]) -> Vec<Token> {
         let line = &lines[n];
         let line_toks = &toks[line.toks.start .. line.toks.end];
         let line_end = lines.get(n + 1).map_or(toks.len(), |next| next.toks.start);
-        let Some((kind, run_len)) = opener(src, line_toks) else {
+        let Some((kind, run_len, loc)) = opener(src, line_toks) else {
             out.extend_from_slice(&toks[line.toks.start .. line_end]);
             n += 1;
             continue;
@@ -82,7 +93,6 @@ pub(crate) fn mask_verbatim(src: &str, toks: &[Token]) -> Vec<Token> {
                 for k in n + 1 .. content_end {
                     let content = &lines[k];
                     let content_toks = &toks[content.toks.start .. content.toks.end];
-
                     if let (Some(first), Some(last)) = (content_toks.first(), content_toks.last()) {
                         let loc = Loc::new(first.loc.start, last.loc.end);
                         if !trim_sp(&src[loc.start .. loc.end]).is_empty() {
@@ -103,11 +113,17 @@ pub(crate) fn mask_verbatim(src: &str, toks: &[Token]) -> Vec<Token> {
                     out.extend_from_slice(&toks[close_line.toks.end .. end]);
                     n = close_idx + 1;
                 } else {
+                    diags.push(Diagnostic::unclosed_block(loc, "code fence"));
                     n = lines.len();
                 }
             }
             Kind::BlockComment => {
-                n = close.map_or(lines.len(), |close_idx| close_idx + 1);
+                if let Some(close_idx) = close {
+                    n = close_idx + 1;
+                } else {
+                    diags.push(Diagnostic::unclosed_block(loc, "block comment"));
+                    n = lines.len();
+                }
             }
         }
     }

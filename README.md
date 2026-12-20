@@ -19,9 +19,9 @@ Bad Evil html
 
 ````mic
 a paragraph. lines are joined %% soft break
-into one paragraph.
+into one paragraph,
 
-a blank line starts the next one.
+and a blank line starts the next one.
 
 <> creates a bare paragraph (no \<p>)
 
