@@ -35,6 +35,7 @@ fn span_contents(src: &str) -> Vec<String> {
     let lexed = lex(src);
     pair_code_spans(&lexed).iter().map(|c| code_content(src, &lexed, *c)).collect()
 }
+fn resolve(src: &str) -> Vec<Inline> { resolve_leaf(src, &lex(src), &mut vec![]) }
 
 #[test]
 fn code_spans() {
@@ -66,7 +67,7 @@ fn resolving() {
         ("a\nb", vec![Text("a".into()), SoftBreak, Text("b".into())]),
     ];
     for (src, want) in cases {
-        assert_eq!(resolve_leaf(src, &lex(src)), want, "input {src:?}");
+        assert_eq!(resolve(src), want, "input {src:?}");
     }
 }
 
@@ -105,7 +106,7 @@ fn emphasis() {
         ("*foo**bar*", vec![styled(B, vec![t("foo**bar")])]),
     ];
     for (src, want) in cases {
-        assert_eq!(resolve_leaf(src, &lex(src)), want, "input {src:?}");
+        assert_eq!(resolve(src), want, "input {src:?}");
     }
 }
 
@@ -150,7 +151,7 @@ fn brackets() {
         ("[a [b](c) d](e)", vec![t("[a "), link("c", vec![t("b")]), t(" d](e)")]),
     ];
     for (src, want) in cases {
-        assert_eq!(resolve_leaf(src, &lex(src)), want, "input {src:?}");
+        assert_eq!(resolve(src), want, "input {src:?}");
     }
 }
 
@@ -177,6 +178,6 @@ fn attrs() {
         ("*a*{k='`'} b`", vec![styled(B, vec![t("a")]), t("{k='"), code("'} b")]),
     ];
     for (src, want) in cases {
-        assert_eq!(resolve_leaf(src, &lex(src)), want, "input {src:?}");
+        assert_eq!(resolve(src), want, "input {src:?}");
     }
 }

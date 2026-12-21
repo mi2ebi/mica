@@ -34,19 +34,19 @@ fn expected_diagnostics() {
         ("####### h", &[d!("too-many-hashes", 0, 7)]),
         ("###### h", &[]),
         ("#######h", &[]),
-        // dangling-attrs
-        ("{#x}\n\na", &[d!("dangling-attrs", 0, 4)]),
-        ("{#x}", &[d!("dangling-attrs", 0, 4)]),
-        ("a\n{#x}", &[d!("dangling-attrs", 2, 6)]),
-        ("{#x}\n{.y}\n\na", &[d!("dangling-attrs", 0, 9)]),
+        // unattached-attrs: no following block
+        ("{#x}\n\na", &[d!("unattached-attrs", 0, 4)]),
+        ("{#x}", &[d!("unattached-attrs", 0, 4)]),
+        ("a\n{#x}", &[d!("unattached-attrs", 2, 6)]),
+        ("{#x}\n{.y}\n\na", &[d!("unattached-attrs", 0, 9)]),
         // a comment-only line between attr-lines is transparent
-        ("{#x}\n{.y}\n%% c\n\na", &[d!("dangling-attrs", 0, 9)]),
+        ("{#x}\n{.y}\n%% c\n\na", &[d!("unattached-attrs", 0, 9)]),
         ("{#x}\na", &[]),
         ("{#x}\n# h", &[]),
         ("{#x}\n---", &[]),
         ("{#x}\n```\na\n```", &[]),
-        // attrs-on-bare-paragraph (and not also dangling)
-        ("{#x}\n<> a", &[d!("attrs-on-bare-paragraph", 0, 4)]),
+        // unattached-attrs: bare paragraph
+        ("{#x}\n<> a", &[d!("unattached-attrs", 0, 4)]),
         // skipped-heading-level
         ("# a\n### b", &[d!("skipped-heading-level", 4, 7)]),
         ("# a\n#### b", &[d!("skipped-heading-level", 4, 8)]),
@@ -74,10 +74,56 @@ fn expected_diagnostics() {
         ("```{=math}\n```", &[]),
         ("```rust,x\n```", &[]),
         ("```rust %% c\na\n```", &[]),
+        // unattached-attrs: inline attributes without a valid preceding target
+        ("a{.x}", &[d!("unattached-attrs", 1, 5)]),
+        ("a {.x}", &[d!("unattached-attrs", 2, 6)]),
+        ("a {k=v}", &[d!("unattached-attrs", 2, 7)]),
+        ("{.x} a", &[d!("unattached-attrs", 0, 4)]),
+        ("*a* {.x}", &[d!("unattached-attrs", 4, 8)]),
+        // a node takes one group; the second is text
+        ("*a*{.x}{.y}", &[d!("unattached-attrs", 7, 11)]),
+        ("a\nb {.x}", &[d!("unattached-attrs", 4, 8)]),
+        ("# a{.x}", &[d!("unattached-attrs", 3, 7)]),
+        // the classic lost-attrs mistakes: marker without its space
+        ("#{.c}h", &[d!("unattached-attrs", 1, 5)]),
+        ("---{.c} x", &[d!("unattached-attrs", 3, 7)]),
+        // inside a link's text
+        ("[a {.x}](u)", &[d!("unattached-attrs", 3, 7)]),
+        // fine
+        ("*a*{.x}", &[]),
+        ("`a`{.x}", &[]),
+        ("[a]{.x}", &[]),
+        ("[a](b){.x}", &[]),
+        ("a {name}", &[]),
+        ("a {flag}", &[]),
+        ("a {}", &[]),
+        ("`a {.x}`", &[]),
+        ("#{.c} h", &[]),
+        // nested-link (first primary is the outer opener)
+        ("[a [b](c) d](e)", &[d!("nested-link", 0, 1)]),
+        ("[[a](b)](c)", &[d!("nested-link", 0, 1)]),
+        // only the first nested link is reported
+        ("[a [b](c) [d](e) f](g)", &[d!("nested-link", 0, 1)]),
+        // two levels of nesting: both outer openers are demoted
+        ("[a [b [c](d) e](f) g](h)", &[d!("nested-link", 0, 1), d!("nested-link", 3, 4)]),
+        // fine: the outer bracket was never going to be a link
+        ("[a](b) [c](d)", &[]),
+        ("[x [a](b) y]", &[]),
+        ("[x [a](b) y] (z)", &[]),
+        ("[a [b](c) d](e f)", &[]),
+        ("[a [b](c) d](e", &[]),
+        // fine: images are exempt in both directions, spans and code aren't
+        // links
+        ("![x [a](b)](c)", &[]),
+        ("[![a](b)](c)", &[]),
+        ("[a [b]{.x} c](d)", &[]),
+        ("[a `[b](c)` d](e)", &[]),
     ];
     for &(src, expected) in cases {
-        let actual: Vec<_> =
-            diagnose(src).iter().map(|d| d!(d.code, d.loc.start(), d.loc.end())).collect();
+        let actual: Vec<_> = diagnose(src)
+            .iter()
+            .map(|d| d!(d.code, d.primary[0].loc.start(), d.primary[0].loc.end()))
+            .collect();
         assert_eq!(actual.as_slice(), expected, "unexpected diagnostics for {src:?}");
     }
 }
@@ -91,11 +137,15 @@ fn secondary_spans() {
         ("# a\n#### b", "skipped-heading-level", &[(0, 1)]),
         // compares against the previous heading, not the largest one
         ("### a\n# b\n### c", "skipped-heading-level", &[(6, 7)]),
-        ("{#x}\n<> a", "attrs-on-bare-paragraph", &[(5, 7)]),
+        ("{#x}\n<> a", "unattached-attrs", &[(5, 7)]),
         ("```\na", "unclosed-block", &[]),
         ("```rust {=math}\nx\n```", "bad-fence-info", &[(3, 7)]),
         ("```rust{=math}\nx\n```", "bad-fence-info", &[(3, 7)]),
         ("```rust x\na\n```", "bad-fence-info", &[]),
+        ("[a [b](c) d](e)", "nested-link", &[(3, 9)]),
+        ("[[a](b)](c)", "nested-link", &[(1, 7)]),
+        ("[a [b](c) [d](e) f](g)", "nested-link", &[(3, 9)]),
+        ("[a [b [c](d) e](f) g](h)", "nested-link", &[(6, 12)]),
     ];
     for &(src, code, expected) in cases {
         let diags = diagnose(src);
@@ -109,51 +159,89 @@ fn secondary_spans() {
 }
 
 #[test]
+fn primary_spans() {
+    let cases: &[(&str, &str, &[(usize, usize)])] = &[
+        ("[a [b](c) d](e)", "nested-link", &[(0, 1), (11, 15)]),
+        ("[[a](b)](c)", "nested-link", &[(0, 1), (7, 11)]),
+        ("[a [b](c) [d](e) f](g)", "nested-link", &[(0, 1), (18, 22)]),
+        ("[a [b [c](d) e](f) g](h)", "nested-link", &[(0, 1), (20, 24)]),
+    ];
+    for &(src, code, expected) in cases {
+        let diags = diagnose(src);
+        let d = diags
+            .iter()
+            .find(|d| d.code == code)
+            .unwrap_or_else(|| panic!("no {code} diagnostic for {src:?}"));
+        let actual: Vec<_> = d.primary.iter().map(|p| (p.loc.start(), p.loc.end())).collect();
+        assert_eq!(actual, expected, "unexpected primary spans for {src:?}");
+    }
+}
+
+#[test]
 fn wording() {
-    // (source, message, label, secondary label)
+    // (source, message, primary labels, secondary label)
     #[allow(clippy::type_complexity, reason = "test table")]
-    let cases: &[(&str, &str, &str, Option<&str>)] = &[
+    let cases: &[(&str, &str, &[&str], Option<&str>)] = &[
         (
             "## a\n#### b",
             "heading level jumps from h2 to h4",
-            "skips h3",
+            &["skips h3"],
             Some("previous heading is h2"),
         ),
         (
             "# a\n#### b",
             "heading level jumps from h1 to h4",
-            "skips h2 to h3",
+            &["skips h2 to h3"],
             Some("previous heading is h1"),
         ),
-        ("```\na", "unclosed code fence", "opened here and never closed", None),
-        ("%%%\nx", "unclosed block comment", "opened here and never closed", None),
-        ("####### h", "headings can only go up to h6", "this is 7 hashes", None),
-        ("{#x}", "attributes with nothing to attach to", "no block directly follows these", None),
+        ("```\na", "unclosed code fence", &["opened here and never closed"], None),
+        ("%%%\nx", "unclosed block comment", &["opened here and never closed"], None),
+        ("####### h", "heading has 7 hashes", &["headings can have at most 6 hashes"], None),
+        ("{#x}", "attributes not attached to anything", &["no block directly follows these"], None),
         (
             "{#x}\n<> a",
-            "bare paragraphs can't take attrs",
-            "these are ignored",
-            Some("because of this"),
+            "attributes not attached to anything",
+            &["bare paragraphs don't accept attributes"],
+            Some("this paragraph is bare"),
         ),
         (
             "```rust x\na\n```",
-            "couldn't read this fence's info",
-            "expected a language and/or attributes",
+            "couldn't parse this fence's info",
+            &["expected a language, attributes, or both"],
             None,
         ),
-        ("```rust{.a} junk\na\n```", "unexpected text after fence attributes", "ignored", None),
+        (
+            "```rust{.a} junk\na\n```",
+            "fence has unexpected text after its attributes",
+            &["this text is ignored"],
+            None,
+        ),
         (
             "```rust {=math}\nx\n```",
-            "fences can't have both a language and a directive",
-            "can't combine this with a language",
+            "fence has both a language and a directive",
+            &["these can't be combined"],
             Some("shorthand for {=code rust}"),
         ),
+        (
+            "a{.x}",
+            "attributes not attached to anything",
+            &["not directly after styled text, code, a link, an image, or a span"],
+            None,
+        ),
+        (
+            "[a [b](c) d](e)",
+            "link contains another link",
+            &["this link is left as plain text"],
+            Some("this link is kept instead"),
+        ),
     ];
-    for &(src, message, label, secondary) in cases {
+    for &(src, message, labels, secondary) in cases {
         let diags = diagnose(src);
         assert_eq!(diags.len(), 1, "{src:?}");
         assert_eq!(diags[0].message, message, "{src:?}");
-        assert_eq!(diags[0].label.as_deref(), Some(label), "{src:?}");
+        let actual_labels: Vec<_> =
+            diags[0].primary.iter().filter_map(|p| p.label.as_deref()).collect();
+        assert_eq!(actual_labels, labels, "{src:?}");
         assert_eq!(diags[0].secondary.first().map(|s| s.label.as_str()), secondary, "{src:?}");
     }
 }
@@ -171,13 +259,18 @@ fn config_set() {
     ));
     assert_eq!(config.set("skipped-heading-level", Severity::Allow), Ok(()));
     assert_eq!(config.set("too-many-hashes", Severity::Deny), Ok(()));
+    assert_eq!(
+        config.set("unattached-attrs", Severity::Allow),
+        Err(ConfigError::NotAllowable { code: "unattached-attrs" })
+    );
 }
 
 #[test]
 fn config_severity() {
     let heading_diags = diagnose("# a\n### b");
     let hashes_diags = diagnose("####### h");
-    let (heading, hashes) = (&heading_diags[0], &hashes_diags[0]);
+    let attrs_diags = diagnose("{#x}");
+    let (heading, hashes, attrs) = (&heading_diags[0], &hashes_diags[0], &attrs_diags[0]);
     let mut config = Config::default();
     assert_eq!(config.severity(heading), Severity::Warn);
     assert!(!config.any_denied(&heading_diags));
@@ -189,6 +282,9 @@ fn config_severity() {
     config.set("too-many-hashes", Severity::Deny).unwrap();
     assert!(config.any_denied(&hashes_diags));
     assert!(!config.any_denied(&heading_diags));
+    assert_eq!(config.severity(attrs), Severity::Warn);
+    assert!(config.set("unattached-attrs", Severity::Allow).is_err());
+    assert_eq!(config.severity(attrs), Severity::Warn);
 }
 
 fn report(src: &str, config: &Config) -> String {
@@ -259,8 +355,20 @@ fn report_fence_lang_and_directive() {
     let out = report("```rust {=math}\nx\n```", &Config::default());
     for want in [
         "warning[bad-fence-info]",
-        "fences can't have both a language and a directive",
+        "fence has both a language and a directive",
         "shorthand for {=code rust}",
+    ] {
+        assert!(out.contains(want), "missing {want:?} in:\n{out}");
+    }
+}
+#[test]
+fn report_nested_link() {
+    let out = report("[a [b](c) d](e)", &Config::default());
+    for want in [
+        "warning[nested-link]",
+        "link contains another link",
+        "this link is left as plain text",
+        "this link is kept instead",
     ] {
         assert!(out.contains(want), "missing {want:?} in:\n{out}");
     }
@@ -283,6 +391,7 @@ fn flag_parsing() {
     // (args, text the error must mention)
     let errors: &[(&[&str], &str)] = &[
         (&["-A", "too-many-hashes"], "too-many-hashes"),
+        (&["-A", "unattached-attrs"], "unattached-attrs"),
         (&["-A", "nope"], "nope"),
         (&["-X", "a"], "-X"),
         (&["-A"], "-A"),

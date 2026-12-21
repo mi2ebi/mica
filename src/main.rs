@@ -1,7 +1,4 @@
-use std::{
-    io::{self, Read as _, Write as _},
-    time::Instant,
-};
+use std::io::{self, Read as _, Write as _};
 
 use annotate_snippets::{Renderer, renderer::DecorStyle};
 use anstream::eprintln;
@@ -17,7 +14,6 @@ fn main() -> io::Result<()> {
     };
     let mut src = String::new();
     io::stdin().read_to_string(&mut src)?;
-    let start = Instant::now();
     let (html, diags) = render_with_diagnostics(&src);
     let mut stdout = io::stdout().lock();
     stdout.write_all(html.as_bytes())?;
@@ -33,13 +29,6 @@ fn main() -> io::Result<()> {
     if !report.is_empty() {
         eprintln!("{report}");
     }
-    let elapsed = start.elapsed();
-    eprintln!(
-        "finished {} bytes in {:?} = {} byte/s",
-        src.len(),
-        elapsed,
-        src.len() as f64 / elapsed.as_secs_f64()
-    );
     if config.any_denied(&diags) {
         std::process::exit(1);
     }

@@ -26,7 +26,9 @@ pub fn render_with_diagnostics(src: &str) -> (String, Vec<Diagnostic>) {
     let tokens = verbatim::mask_verbatim(src, &tokens, &mut diags);
     let tokens = comment::strip_comments(src, &tokens);
     let blocks = block::parse_blocks(src, &tokens, &mut diags);
-    diags.sort_by_key(|diag| diag.loc.start());
+    diags.sort_by_key(|diag| {
+        diag.primary.iter().map(|primary| primary.loc.start()).min().unwrap_or(usize::MAX)
+    });
     (html::render_blocks(&blocks), diags)
 }
 

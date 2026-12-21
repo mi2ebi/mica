@@ -41,6 +41,18 @@ const SOURCES: &[&str] = &[
     "```rust{=math}",
     "```\u{a0}x\n```",
     "``` \u{a0}\n```",
+    "a{.x}",
+    "a {k=v}\nb {.y}",
+    "*a*{.x}{.y}",
+    "[a {.x}](u)",
+    "#{.c}h",
+    "{.x} a",
+    "[a [b](c) d](e)",
+    "[[a](b)](c)",
+    "[a [b [c](d) e](f) g](h)",
+    "![x [a](b)](c)",
+    "[a [b](c) d](e",
+    "[\u{a0}[a](b)](c)",
 ];
 
 fn survives(s: &str) -> bool { catch_unwind(|| drop(render(s))).is_ok() }
@@ -70,36 +82,42 @@ fn no_panics_on_prefix_or_suffix() {
     assert!(failures.is_empty(), "render panicked on:\n{}", failures.join("\n"));
 }
 
+fn check_span(src: &str, start: usize, end: usize, kind: &str) {
+    assert!(
+        start <= end && end <= src.len(),
+        "invalid {kind} span {start}..{end} for source of length {}: {src:?}",
+        src.len(),
+    );
+    assert!(src.is_char_boundary(start), "{kind} start {start} is not a char boundary: {src:?}");
+    assert!(src.is_char_boundary(end), "{kind} end {end} is not a char boundary: {src:?}");
+}
+
+fn overlaps(a: (usize, usize), b: (usize, usize)) -> bool { a.0 < b.1 && b.0 < a.1 }
+
 fn check_diagnostic_spans(src: &str, renderer: &Renderer) {
     let (_, diags) = render_with_diagnostics(src);
     for diag in &diags {
-        let start = diag.loc.start();
-        let end = diag.loc.end();
-        assert!(
-            start <= end && end <= src.len(),
-            "invalid diagnostic span {start}..{end} for source of length {}: {src:?}",
-            src.len(),
-        );
-        assert!(
-            src.is_char_boundary(start),
-            "diagnostic start {start} is not a char boundary: {src:?}",
-        );
-        assert!(src.is_char_boundary(end), "diagnostic end {end} is not a char boundary: {src:?}");
+        let primary: Vec<_> = diag.primary.iter().map(|p| (p.loc.start(), p.loc.end())).collect();
+        assert!(!primary.is_empty(), "diagnostic has no primary spans: {diag:?}");
+
+        for &(start, end) in &primary {
+            check_span(src, start, end, "primary");
+        }
         for sec in &diag.secondary {
-            let (s, e) = (sec.loc.start(), sec.loc.end());
-            assert!(s <= e && e <= src.len(), "invalid secondary span {s}..{e}: {src:?}");
+            let span = (sec.loc.start(), sec.loc.end());
+            check_span(src, span.0, span.1, "secondary");
             assert!(
-                src.is_char_boundary(s) && src.is_char_boundary(e),
-                "secondary span {s}..{e} is not on char boundaries: {src:?}",
-            );
-            assert!(
-                e <= start || end <= s,
-                "secondary {s}..{e} overlaps primary {start}..{end}: {src:?}"
+                primary.iter().all(|&p| !overlaps(span, p)),
+                "secondary {}..{} overlaps a primary span: {src:?}",
+                span.0,
+                span.1,
             );
         }
     }
     assert!(
-        diags.array_windows::<2>().all(|w| w[0].loc.start() <= w[1].loc.start()),
+        diags
+            .array_windows::<2>()
+            .all(|w| w[0].primary[0].loc.start() <= w[1].primary[0].loc.start()),
         "diagnostics are not sorted by source position: {src:?}",
     );
     render_report(src, "<test>", &diags, &Config::default(), renderer);

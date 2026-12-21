@@ -1,4 +1,5 @@
 use crate::{
+    Diagnostic,
     ast::{Attrs, Inline},
     delims::{style_for, style_lengths},
     inline::pending::{DelimRun, Pending, settle},
@@ -29,7 +30,11 @@ fn pair_size(open: &DelimRun, close: &DelimRun) -> usize {
     }
 }
 
-pub(crate) fn process_runs(src: &str, mut items: Vec<Pending>) -> Vec<Inline> {
+pub(crate) fn process_runs(
+    src: &str,
+    mut items: Vec<Pending>,
+    diags: &mut Vec<Diagnostic>,
+) -> Vec<Inline> {
     let mut i = 0;
     while i < items.len() {
         let close = match &items[i] {
@@ -56,7 +61,7 @@ pub(crate) fn process_runs(src: &str, mut items: Vec<Pending>) -> Vec<Inline> {
             i += 1;
             continue;
         };
-        let kids = settle(items.drain(j + 1 .. i).collect());
+        let kids = settle(items.drain(j + 1 .. i).collect(), diags);
         items.insert(j + 1, Pending::Node(Inline::Styled { style, kids, attrs: Attrs::default() }));
         let close_index = j + 2;
         if let Pending::Delims(run) = &mut items[j] {
@@ -76,5 +81,5 @@ pub(crate) fn process_runs(src: &str, mut items: Vec<Pending>) -> Vec<Inline> {
         let node_index = if open_empty { j } else { j + 1 };
         i = node_index + 1;
     }
-    settle(items)
+    settle(items, diags)
 }

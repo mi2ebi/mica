@@ -1,4 +1,5 @@
 use crate::{
+    Diagnostic,
     ast::{Attrs, Inline},
     loc::Loc,
     token::Flank,
@@ -14,6 +15,7 @@ pub(crate) enum Pending {
     Attrs {
         attrs: Attrs,
         raw: String, // exact source text for literal fallback
+        loc: Loc,
     },
 }
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -38,7 +40,7 @@ pub(crate) fn push_text_item(out: &mut Vec<Pending>, s: &str) {
     }
 }
 
-pub(crate) fn settle(items: Vec<Pending>) -> Vec<Inline> {
+pub(crate) fn settle(items: Vec<Pending>, diags: &mut Vec<Diagnostic>) -> Vec<Inline> {
     let mut out = vec![];
     let mut attachable = false;
     for item in items {
@@ -61,10 +63,17 @@ pub(crate) fn settle(items: Vec<Pending>) -> Vec<Inline> {
                 push_text(&mut out, if image { "![" } else { "[" });
                 attachable = false;
             }
-            Pending::Attrs { attrs, raw } => {
+            Pending::Attrs { attrs, raw, loc } => {
                 if attachable && let Some(last) = out.last_mut() {
                     last.attach(attrs);
                 } else {
+                    if attrs.looks_intentional() {
+                        diags.push(Diagnostic::unattached_attrs(
+                            loc,
+                            "not directly after styled text, code, a link, an image, or a span",
+                            None,
+                        ));
+                    }
                     push_text(&mut out, &raw);
                 }
                 attachable = false;

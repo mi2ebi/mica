@@ -17,16 +17,20 @@ pub fn render_report(
                 Severity::Warn => Level::WARNING,
                 Severity::Deny => Level::ERROR,
             };
-            let mut snippet = Snippet::source(src).path(path).annotation(
-                AnnotationKind::Primary.span(d.loc.start .. d.loc.end).label(d.label.as_deref()),
-            );
+            let mut snippet = Snippet::source(src).path(path);
+            for primary in &d.primary {
+                snippet = snippet.annotation(
+                    AnnotationKind::Primary
+                        .span(primary.loc.start .. primary.loc.end)
+                        .label(primary.label.as_deref()),
+                );
+            }
             for sec in &d.secondary {
                 snippet = snippet.annotation(
                     AnnotationKind::Context.span(sec.loc.start .. sec.loc.end).label(&sec.label),
                 );
             }
-            let group = level.primary_title(&d.message).id(d.code).element(snippet);
-            Some(group)
+            Some(level.primary_title(&d.message).id(d.code).element(snippet))
         })
         .collect();
     renderer.render(&groups)

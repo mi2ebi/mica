@@ -1,4 +1,5 @@
 use crate::{
+    Diagnostic, Loc,
     ast::{Attrs, Inline, plain_text},
     inline::{
         code::{CodeSpan, code_content, pair_code_spans},
@@ -54,14 +55,14 @@ pub(crate) fn attrs_at(
 #[derive(Clone, Copy)]
 struct Bracket {
     out: usize,
-    generation: usize,
+    loc: Loc,
 }
 
-pub(crate) fn resolve_leaf(src: &str, toks: &[Token]) -> Vec<Inline> {
+pub(crate) fn resolve_leaf(src: &str, toks: &[Token], diags: &mut Vec<Diagnostic>) -> Vec<Inline> {
     let pairs = pair_code_spans(toks);
     let mut out = vec![];
     let mut brackets: Vec<Bracket> = vec![];
-    let mut generation = 0_usize;
+    let mut links: Vec<Loc> = vec![];
     let mut i @ mut p = 0;
     while i < toks.len() {
         if p < pairs.len() && pairs[p].open == i {
@@ -106,8 +107,9 @@ pub(crate) fn resolve_leaf(src: &str, toks: &[Token]) -> Vec<Inline> {
                 let image = t.kind == ImageOpen;
                 let out_index = out.len();
                 out.push(Pending::Open { image });
-                brackets.push(Bracket { out: out_index, generation });
+                brackets.push(Bracket { out: out_index, loc: t.loc });
             }
+
             CloseBracket => {
                 let Some(open) = brackets.pop() else {
                     push_text_item(&mut out, "]");
@@ -121,15 +123,26 @@ pub(crate) fn resolve_leaf(src: &str, toks: &[Token]) -> Vec<Inline> {
                     continue;
                 };
                 let image = *image;
-                let active = image || open.generation == generation;
-                let dest = if active && src[t.loc.end ..].starts_with('(') {
+                let nested = links.iter().find(|link| link.start > open.loc.start);
+                let dest = if src[t.loc.end ..].starts_with('(') {
                     parse_dest(src, t.loc.end)
                 } else {
                     None
                 };
+                let dest = match (image, nested, dest) {
+                    (false, Some(&link), Some((_, end))) => {
+                        diags.push(Diagnostic::nested_link(
+                            open.loc,
+                            link,
+                            Loc::new(t.loc.start, end),
+                        ));
+                        None
+                    }
+                    (_, _, dest) => dest,
+                };
                 let inner = out.split_off(open.out + 1);
                 out.pop();
-                let inner = process_runs(src, inner);
+                let inner = process_runs(src, inner, diags);
                 if let Some((dest, end)) = dest {
                     let node = if image {
                         Inline::Image {
@@ -138,11 +151,9 @@ pub(crate) fn resolve_leaf(src: &str, toks: &[Token]) -> Vec<Inline> {
                             attrs: Attrs::default(),
                         }
                     } else {
+                        links.push(Loc::new(open.loc.start, end));
                         Inline::Link { href: dest, kids: inner, attrs: Attrs::default() }
                     };
-                    if !image {
-                        generation += 1;
-                    }
                     out.push(Pending::Node(node));
                     skip_to(src, toks, &pairs, &mut i, &mut p, &mut out, end);
                     continue;
@@ -157,7 +168,11 @@ pub(crate) fn resolve_leaf(src: &str, toks: &[Token]) -> Vec<Inline> {
             }
             OpenBrace => {
                 if let Some((attrs, end)) = attrs_at(src, toks, &pairs[p ..], t.loc.start) {
-                    out.push(Pending::Attrs { attrs, raw: src[t.loc.start .. end].into() });
+                    out.push(Pending::Attrs {
+                        attrs,
+                        raw: src[t.loc.start .. end].into(),
+                        loc: Loc::new(t.loc.start, end),
+                    });
                     skip_to(src, toks, &pairs, &mut i, &mut p, &mut out, end);
                     continue;
                 }
@@ -166,7 +181,7 @@ pub(crate) fn resolve_leaf(src: &str, toks: &[Token]) -> Vec<Inline> {
         }
         i += 1;
     }
-    let mut out = process_runs(src, out);
+    let mut out = process_runs(src, out, diags);
     while matches!(out.last(), Some(Inline::SoftBreak | Inline::HardBreak)) {
         out.pop();
     }

@@ -132,7 +132,7 @@ impl Blocks<'_> {
 
     fn diagnose_dangling_attrs(&mut self) {
         let Some((_, loc)) = self.pending.take() else { return };
-        self.diags.push(Diagnostic::dangling_attrs(loc));
+        self.diags.push(Diagnostic::unattached_attrs(loc, "no block directly follows these", None));
     }
 
     fn take_attrs(&mut self, own: Attrs) -> Attrs {
@@ -150,13 +150,17 @@ impl Blocks<'_> {
                     && matches!(self.src.as_bytes().get(t.loc.end), Some(b' ' | b'\t')) =>
             {
                 if let Some((_, loc)) = self.pending.take() {
-                    self.diags.push(Diagnostic::attrs_on_bare_p(loc, t.loc));
+                    self.diags.push(Diagnostic::unattached_attrs(
+                        loc,
+                        "bare paragraphs don't accept attributes",
+                        Some((t.loc, "this paragraph is bare")),
+                    ));
                 }
                 (Blocks::leaf_from(leaf, t.loc.end), true)
             }
             _ => (leaf.to_vec(), false),
         };
-        let mut kids = resolve_leaf(self.src, &leaf);
+        let mut kids = resolve_leaf(self.src, &leaf, &mut self.diags);
         trim_edges(&mut kids);
         let attrs = if bare { Attrs::default() } else { self.take_attrs(Attrs::default()) };
         self.out.push(Block::Para { bare, kids, attrs });
@@ -231,8 +235,11 @@ impl Blocks<'_> {
                     self.flush();
                     let heading_toks =
                         &self.toks[self.lines[n].toks.start .. self.lines[end].toks.end];
-                    let mut kids =
-                        resolve_leaf(self.src, &Blocks::leaf_from(heading_toks, content));
+                    let mut kids = resolve_leaf(
+                        self.src,
+                        &Blocks::leaf_from(heading_toks, content),
+                        self.diags,
+                    );
                     trim_edges(&mut kids);
                     let attrs = self.take_attrs(own_attrs);
                     self.out.push(Block::Heading { level, kids, attrs });

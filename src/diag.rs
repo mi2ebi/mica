@@ -7,10 +7,14 @@ use crate::loc::Loc;
 #[derive(Debug, Clone)]
 pub struct Diagnostic {
     pub code: &'static str,
-    pub loc: Loc,
+    pub primary: Vec<Primary>,
     pub message: String,
-    pub label: Option<String>,
     pub secondary: Vec<Secondary>,
+}
+#[derive(Debug, Clone)]
+pub struct Primary {
+    pub loc: Loc,
+    pub label: Option<String>,
 }
 #[derive(Debug, Clone)]
 pub struct Secondary {
@@ -42,46 +46,54 @@ macro_rules! register_codes {
 register_codes!(
     UNCLOSED_BLOCK = "unclosed-block", Recovery;
     TOO_MANY_HASHES = "too-many-hashes", Recovery;
-    DANGLING_ATTRS = "dangling-attrs", Recovery;
-    ATTRS_ON_BARE_PARAGRAPH = "attrs-on-bare-paragraph", Recovery;
+    UNATTACHED_ATTRS = "unattached-attrs", Recovery;
     SKIPPED_HEADING_LEVEL = "skipped-heading-level", Lint;
     BAD_FENCE_INFO = "bad-fence-info", Recovery;
+    NESTED_LINK = "nested-link", Lint;
 );
 
 impl Diagnostic {
     fn new(code: &'static str, loc: Loc, message: impl Into<String>) -> Self {
-        Self { code, loc, message: message.into(), label: None, secondary: vec![] }
+        Self {
+            code,
+            primary: vec![Primary { loc, label: None }],
+            message: message.into(),
+            secondary: vec![],
+        }
     }
 
-    pub(crate) fn label(self, label: impl Into<String>) -> Self {
-        Self { label: Some(label.into()), ..self }
+    pub(crate) fn label(mut self, label: impl Into<String>) -> Self {
+        self.primary[0].label = Some(label.into());
+        self
     }
 
-    pub(crate) fn secondary(self, loc: Loc, label: impl Into<String>) -> Self {
-        let mut d = self;
-        d.secondary.push(Secondary { loc, label: label.into() });
-        d
+    pub(crate) fn primary(mut self, loc: Loc, label: impl Into<String>) -> Self {
+        self.primary.push(Primary { loc, label: Some(label.into()) });
+        self
+    }
+
+    pub(crate) fn secondary(mut self, loc: Loc, label: impl Into<String>) -> Self {
+        self.secondary.push(Secondary { loc, label: label.into() });
+        self
     }
 
     pub(crate) fn unclosed_block(loc: Loc, what: &str) -> Self {
-        Self::new(UNCLOSED_BLOCK.name, loc, "unclosed ".to_string() + what)
+        Self::new(UNCLOSED_BLOCK.name, loc, format!("unclosed {what}"))
             .label("opened here and never closed")
     }
 
     pub(crate) fn too_many_hashes(loc: Loc, len: usize) -> Self {
-        Self::new(TOO_MANY_HASHES.name, loc, "headings can only go up to h6")
-            .label(format!("this is {len} hashes"))
+        Self::new(TOO_MANY_HASHES.name, loc, format!("heading has {len} hashes"))
+            .label("headings can have at most 6 hashes")
     }
 
-    pub(crate) fn dangling_attrs(loc: Loc) -> Self {
-        Self::new(DANGLING_ATTRS.name, loc, "attributes with nothing to attach to")
-            .label("no block directly follows these")
-    }
-
-    pub(crate) fn attrs_on_bare_p(loc: Loc, bare: Loc) -> Self {
-        Self::new(ATTRS_ON_BARE_PARAGRAPH.name, loc, "bare paragraphs can't take attrs")
-            .label("these are ignored")
-            .secondary(bare, "because of this")
+    pub(crate) fn unattached_attrs(loc: Loc, reason: &str, context: Option<(Loc, &str)>) -> Self {
+        let mut diag = Self::new(UNATTACHED_ATTRS.name, loc, "attributes not attached to anything")
+            .label(reason);
+        if let Some((loc, label)) = context {
+            diag = diag.secondary(loc, label);
+        }
+        diag
     }
 
     pub(crate) fn skipped_heading_level(
@@ -104,19 +116,25 @@ impl Diagnostic {
     }
 
     pub(crate) fn trailing_fence_info(loc: Loc) -> Self {
-        Self::new(BAD_FENCE_INFO.name, loc, "unexpected text after fence attributes")
-            .label("ignored")
+        Self::new(BAD_FENCE_INFO.name, loc, "fence has unexpected text after its attributes")
+            .label("this text is ignored")
     }
 
     pub(crate) fn unreadable_fence_info(loc: Loc) -> Self {
-        Self::new(BAD_FENCE_INFO.name, loc, "couldn't read this fence's info")
-            .label("expected a language and/or attributes")
+        Self::new(BAD_FENCE_INFO.name, loc, "couldn't parse this fence's info")
+            .label("expected a language, attributes, or both")
     }
 
     pub(crate) fn fence_lang_and_directive(loc: Loc, lang_loc: Loc, lang: &str) -> Self {
-        Self::new(BAD_FENCE_INFO.name, loc, "fences can't have both a language and a directive")
-            .label("can't combine this with a language")
+        Self::new(BAD_FENCE_INFO.name, loc, "fence has both a language and a directive")
+            .label("these can't be combined")
             .secondary(lang_loc, format!("shorthand for {{=code {lang}}}"))
+    }
+
+    pub(crate) fn nested_link(open: Loc, inner: Loc, dest: Loc) -> Self {
+        Self::new(NESTED_LINK.name, open, "link contains another link")
+            .primary(dest, "this link is left as plain text")
+            .secondary(inner, "this link is kept instead")
     }
 }
 

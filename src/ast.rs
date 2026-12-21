@@ -28,6 +28,10 @@ impl Attrs {
         self.id = other.id.or_else(|| self.id.take());
         self.rest.extend(other.rest);
     }
+
+    pub(crate) fn looks_intentional(&self) -> bool {
+        self.id.is_some() || !self.classes.is_empty() || self.rest.iter().any(|(_, v)| v.is_some())
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
