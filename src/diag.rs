@@ -151,16 +151,17 @@ impl Diagnostic {
             .label(format!("no matching {opener} is open"))
     }
 
-    pub(crate) fn skipped_list_level(loc: Loc, missing: usize) -> Self {
-        Self::new(
-            SKIPPED_LIST_LEVEL.name,
-            loc,
-            format!(
-                "list item skips {missing} nesting level{}",
-                if missing == 1 { "" } else { "s" }
-            ),
-        )
-        .label("no preceding list item exists to nest under")
+    pub(crate) fn skipped_list_level(loc: Loc, depth: usize, prev: Option<(usize, Loc)>) -> Self {
+        if let Some((prev_depth, prev_loc)) = prev {
+            Self::new(
+                SKIPPED_LIST_LEVEL.name,
+                loc,
+                format!("list depth jumps from {prev_depth} to {depth}"),
+            )
+            .secondary(prev_loc, format!("previous item is at depth {prev_depth}"))
+        } else {
+            Self::new(SKIPPED_LIST_LEVEL.name, loc, format!("list starts at depth {depth}"))
+        }
     }
 }
 

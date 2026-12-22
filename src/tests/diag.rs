@@ -152,6 +152,7 @@ fn expected_diagnostics() {
         ("* a\n** b", &[]),
         ("* a\n{.x}\n* b", &[]),
         ("*:\n{#x}\n:*", &[d!("unattached-attrs", 3, 7)]),
+        ("* a\n*** b\n*** c", &[d!("skipped-list-level", 4, 7)]),
     ];
     for &(src, expected) in cases {
         let actual: Vec<_> = diagnose(src)
@@ -280,12 +281,7 @@ fn wording() {
         (">:\na", "unclosed quote", &["opened here and never closed"], None),
         (":*", "closer without an opener", &["no matching *: is open"], None),
         ("*:\na", "unclosed list item", &["opened here and never closed"], None),
-        (
-            "** a",
-            "list item skips 1 nesting level",
-            &["no preceding list item exists to nest under"],
-            None,
-        ),
+        ("** a", "list starts at depth 2", &[], None),
     ];
     for &(src, message, labels, secondary) in cases {
         let diags = diagnose(src);

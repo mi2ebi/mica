@@ -41,7 +41,7 @@ block comment
 
 ### blocks
 
-**paragraphs** are the default block. certain block markers have both a **line form** (the usual) and a **container form** which allowe it to contain other blocks. the container form for a given line form, say `@{attrs} content` (hypothetical), is always `@:{attrs}\ncontent\n:@`
+**paragraphs** are the default block. certain block markers have both a **line form** (the usual) and a **container form** which allow it to contain other blocks. the container form for a given line form, say `@{attrs} content` (hypothetical), is always `@:{attrs}\ncontent\n:@`
 
 `<> ` at the start of a paragraph suppresses the `<p>` tag; this is called a **bare paragraph** 
 
@@ -63,6 +63,43 @@ the same quoted p
 # quoted h1
 <> quoted bare p
 :>
+```
+
+### lists
+
+`* ` makes an unordered list item and `#. ` makes an ordered one. adjacent items of the same kind form one list
+```mic
+* apples
+* pears
+more pears
+
+#. first
+#. second
+```
+
+nesting goes by the number of `*`s or `#`s rather than by indentation. nesting different list types works by repeating the marker of the *child* list type. skipping a level only nests one level deeper
+```mic
+* fruit
+##. apples
+##. pears
+* vegetables
+```
+
+a list ends at a blank line or any other kind of block. switching between `*` and `#.` at the same depth starts a new list
+
+**container items** hold other blocks. they open with `*:` or `#.:` and close with `:*` or `:#.`, matching the depth (`**:` closes with `:**`). `* a` means the same as
+```mic
+*:
+<> a
+:*
+```
+so a line item's text isn't wrapped in `<p>`, but paragraphs in a container item are
+
+attrs after the marker go on the item (`*{.done} a`, `*:{.done}`). an attr line goes on the whole list, so one in the middle of a list starts a new list
+```mic
+{.shopping}
+* milk
+*{.urgent} eggs
 ```
 
 ### attributes
@@ -122,7 +159,7 @@ verbatim wins, though, so to prevent a verbatim region from forming you may only
 a backslash immediately before a newline produces a hard break `<br />`
 
 brackets do a few different things:
-* **links:** `[a](href)`, `[a](<href with spaces>)`. destinations can contain balaced parentheses
+* **links:** `[a](href)`, `[a](<href with spaces>)`. destinations can contain balanced parentheses
 * **images**: `![alt](src)`. the alt can contain mica, but the formatting will be discarded, e.g. `![*b*](src)` will just result in `<img src="src" alt="b" />`
 * **spans:** `[span]{attrs}`
 

@@ -75,7 +75,7 @@ struct Frame {
     para: Option<Para>,
     pending: Option<(Attrs, Loc)>,
     last_heading: Option<(u8, Loc)>,
-    list_open: bool,
+    list_stack: Vec<(usize, Loc)>,
 }
 struct Blocks<'a> {
     src: &'a str,
@@ -232,25 +232,37 @@ impl Blocks<'_> {
     }
 
     fn push_item(&mut self, kind: ListKind, depth: usize, item: Item, marker: Loc) {
-        fn descend(blocks: &mut Vec<Block>, depth: usize) -> (&mut Vec<Block>, usize) {
+        fn descend(blocks: &mut Vec<Block>, depth: usize) -> &mut Vec<Block> {
             if depth == 0
                 || !matches!(blocks.last(), Some(Block::List { items, .. }) if !items.is_empty())
             {
-                return (blocks, 0);
+                return blocks;
             }
             let Block::List { items, .. } = blocks.last_mut().unwrap() else { unreachable!() };
-            let (blocks, reached) = descend(&mut items.last_mut().unwrap().kids, depth - 1);
-            (blocks, reached + 1)
+            descend(&mut items.last_mut().unwrap().kids, depth - 1)
         }
 
-        let Frame { out, pending, list_open, .. } = &mut self.frame;
-        let required = depth.saturating_sub(1);
-        let (blocks, reached) = if *list_open { descend(out, required) } else { (out, 0) };
-        if reached < required {
-            self.diags.push(Diagnostic::skipped_list_level(marker, required - reached));
+        let Frame { out, pending, list_stack, .. } = &mut self.frame;
+        if !matches!(out.last(), Some(Block::List { .. })) {
+            list_stack.clear();
         }
-        if pending.is_none()
-            && *list_open
+        let prev = list_stack.last().copied();
+        let prev_depth = prev.map_or(0, |(depth, _)| depth);
+        if depth > prev_depth.saturating_add(1) {
+            self.diags.push(Diagnostic::skipped_list_level(marker, depth, prev));
+        }
+        let was_open = !list_stack.is_empty();
+        while list_stack.last().is_some_and(|(d, _)| *d > depth) {
+            list_stack.pop();
+        }
+        if matches!(list_stack.last(), Some((d, _)) if *d == depth) {
+            list_stack.last_mut().unwrap().1 = marker;
+        } else {
+            list_stack.push((depth, marker));
+        }
+        let blocks = descend(out, list_stack.len() - 1);
+        if was_open
+            && pending.is_none()
             && matches!(blocks.last(), Some(Block::List { kind: found, .. }) if *found == kind)
         {
             let Block::List { items, .. } = blocks.last_mut().unwrap() else { unreachable!() };
@@ -259,7 +271,6 @@ impl Blocks<'_> {
             let attrs = pending.take().map_or_else(Attrs::default, |(attrs, _)| attrs);
             blocks.push(Block::List { kind, items: vec![item], attrs });
         }
-        *list_open = true;
     }
 
     fn flush(&mut self) {
@@ -420,7 +431,7 @@ impl Blocks<'_> {
                 Kind::Other => self.extend_para(n, end),
                 Kind::Blank => {
                     self.flush();
-                    self.frame.list_open = false;
+                    self.frame.list_stack.clear();
                     self.diagnose_dangling_attrs();
                 }
                 Kind::AttrLine { attrs, loc } => {

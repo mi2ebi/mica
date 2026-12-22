@@ -1,7 +1,8 @@
 no particular order
 
+- [ ] ==mark==
 - [-] blocks
-  - [ ] lists: * ul, #. ol, ; dt = dd, repeat *#;= to nest
+  - [ ] definition lists: ; dt = dd
   - [ ] tables
   - [-] even blockier versions of block things eg list items with multiple stuff in them
 - [ ] html tags <name>{attrs}xyz</name>
