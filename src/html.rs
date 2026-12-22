@@ -5,7 +5,7 @@ use std::fmt::Write as _;
 use crate::ast::{
     Attrs, Block,
     Inline::{self, Code, HardBreak, SoftBreak, Styled, Text},
-    Style,
+    ListKind, Style,
 };
 
 impl Style {
@@ -109,6 +109,27 @@ pub(crate) fn render_blocks(blocks: &[Block]) -> String {
                 )),
                 escape_html(text)
             ),
+            Block::Quote { kids, attrs } => format!(
+                "<blockquote{}>\n{}</blockquote>\n",
+                render_attrs(attrs),
+                render_blocks(kids)
+            ),
+            Block::List { kind, items, attrs } => {
+                let tag = match kind {
+                    ListKind::Unordered => "ul",
+                    ListKind::Ordered => "ol",
+                };
+                let items = items.iter().fold(String::new(), |mut out, item| {
+                    let _ = write!(
+                        out,
+                        "<li{}>\n{}</li>\n",
+                        render_attrs(&item.attrs),
+                        render_blocks(&item.kids)
+                    );
+                    out
+                });
+                format!("<{tag}{}>\n{items}</{tag}>\n", render_attrs(attrs))
+            }
         })
         .collect()
 }

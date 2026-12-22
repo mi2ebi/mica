@@ -53,6 +53,25 @@ const SOURCES: &[&str] = &[
     "![x [a](b)](c)",
     "[a [b](c) d](e",
     "[\u{a0}[a](b)](c)",
+    ">:",
+    ":>",
+    "> a\n> b",
+    ">:\n>:\na\n:>",
+    ">:{.x}\na\n:>",
+    ">:\n```\n:>",
+    "{#x}\n>:\n{.y}\n:>",
+    ">{.x",
+    "> *a\n> b*",
+    ">\u{a0}a",
+    "  >:\n  a\n  :>",
+    "[![x [a](b)](c)](d)",
+    "* a\n** b\n##. c",
+    "*{.x} a\n{.y}\n* b",
+    "#.:{.x}\na\n:#.",
+    "*:\n>:\n:*\n:>",
+    "*:\n```\n:*",
+    ":**",
+    ":#",
 ];
 
 fn survives(s: &str) -> bool { catch_unwind(|| drop(render(s))).is_ok() }
@@ -115,9 +134,10 @@ fn check_diagnostic_spans(src: &str, renderer: &Renderer) {
         }
     }
     assert!(
-        diags
-            .array_windows::<2>()
-            .all(|w| w[0].primary[0].loc.start() <= w[1].primary[0].loc.start()),
+        diags.array_windows::<2>().all(|w| {
+            w[0].primary.iter().map(|p| p.loc.start()).min().unwrap_or(usize::MAX)
+                <= w[1].primary.iter().map(|p| p.loc.start()).min().unwrap_or(usize::MAX)
+        }),
         "diagnostics are not sorted by source position: {src:?}",
     );
     render_report(src, "<test>", &diags, &Config::default(), renderer);

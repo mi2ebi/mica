@@ -1,7 +1,7 @@
 //! Splits the token stream into lines and groups lines into blocks.
 
 use crate::{
-    ast::{Attrs, Block, trim_edges},
+    ast::{Attrs, Block, Item, ListKind, trim_edges},
     chars::trim_sp,
     diag::Diagnostic,
     inline::{
@@ -13,10 +13,15 @@ use crate::{
     syntax::parse_fence_info,
     token::{
         Token,
-        TokenKind::{Bare, Dashes, FenceClose, FenceOpen, Hashes, Indent, Newline, OpenBrace},
+        TokenKind::{Bare, Dashes, FenceClose, FenceOpen, Hashes, Indent, Newline, OpenBrace, Raw},
     },
 };
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Container {
+    Quote,
+    Item { list: ListKind, depth: usize },
+}
 enum Kind {
     Blank,
     AttrLine { attrs: Attrs, loc: Loc },
@@ -24,6 +29,17 @@ enum Kind {
     HRule { attrs: Attrs },
     Other,
     Fence,
+    Line { container: Container, attrs: Attrs, marker: Loc, content: usize },
+    Open { container: Container, attrs: Attrs, marker: Loc },
+    Close { container: Container, loc: Loc },
+    TooManyHashes { loc: Loc, len: usize },
+}
+
+struct Para {
+    first: usize,
+    last: usize,
+    container: Option<(Container, Attrs, Loc)>,
+    trims: Vec<(usize, usize)>,
 }
 
 fn pair_chunks(src: &str, toks: &[Token]) -> Vec<CodeSpan> {
@@ -53,21 +69,92 @@ fn reach(tok_len: usize, lines: &[Line], spans: &[CodeSpan]) -> Vec<usize> {
     reach
 }
 
+#[derive(Default)]
+struct Frame {
+    out: Vec<Block>,
+    para: Option<Para>,
+    pending: Option<(Attrs, Loc)>,
+    last_heading: Option<(u8, Loc)>,
+    list_open: bool,
+}
 struct Blocks<'a> {
     src: &'a str,
     toks: &'a [Token],
     lines: Vec<Line>,
     spans: Vec<CodeSpan>,
     reach: Vec<usize>,
-    out: Vec<Block>,
-    para: Option<(usize, usize)>,
-    pending: Option<(Attrs, Loc)>,
-    last_heading: Option<(u8, Loc)>,
+    frame: Frame,
     diags: &'a mut Vec<Diagnostic>,
 }
 
 impl Blocks<'_> {
-    fn classify(&mut self, line: Line) -> Kind {
+    fn marker(&self, line_toks: &[Token]) -> Option<Kind> {
+        if line_toks.iter().any(|t| t.kind == Raw) {
+            return None;
+        }
+        let first = line_toks.iter().find(|t| t.kind != Indent)?;
+        let start = first.loc.start;
+        let end = line_toks.last()?.loc.end;
+        let rest = &self.src[start .. end];
+        // closers
+        if let Some(marker) = rest.strip_prefix(':') {
+            let container = marker.strip_prefix('>').map_or_else(
+                || {
+                    let bytes = marker.as_bytes();
+                    let (list, depth, len) = if bytes.first() == Some(&b'*') {
+                        let depth = bytes.iter().take_while(|&&b| b == b'*').count();
+                        (ListKind::Unordered, depth, depth)
+                    } else if bytes.first() == Some(&b'#') {
+                        let depth = bytes.iter().take_while(|&&b| b == b'#').count();
+                        (ListKind::Ordered, depth, depth + 1)
+                    } else {
+                        (ListKind::Unordered, 0, 0)
+                    };
+                    (depth > 0
+                        && (list == ListKind::Unordered || bytes.get(depth) == Some(&b'.'))
+                        && trim_sp(&marker[len ..]).is_empty())
+                    .then_some(Container::Item { list, depth })
+                },
+                |after_quote| (trim_sp(after_quote).is_empty()).then_some(Container::Quote),
+            );
+            if let Some(container) = container {
+                return Some(Kind::Close { container, loc: Loc::new(start, end) });
+            }
+        }
+        // opening and inline markers
+        let (container, marker_len) = if rest.starts_with('>') {
+            (Container::Quote, 1)
+        } else if rest.starts_with('*') {
+            let depth = rest.bytes().take_while(|&b| b == b'*').count();
+            (Container::Item { list: ListKind::Unordered, depth }, depth)
+        } else if rest.starts_with('#') {
+            let depth = rest.bytes().take_while(|&b| b == b'#').count();
+            if rest.as_bytes().get(depth) != Some(&b'.') {
+                return None;
+            }
+            (Container::Item { list: ListKind::Ordered, depth }, depth + 1)
+        } else {
+            return None;
+        };
+        let marker = Loc::new(start, start + marker_len);
+        let colon = self.src.as_bytes().get(marker.end) == Some(&b':');
+        let after_colon = marker.end + usize::from(colon);
+        let (attrs, after) = if self.src[after_colon ..].starts_with('{') {
+            attrs_at(self.src, self.toks, &self.spans, after_colon)?
+        } else {
+            (Attrs::default(), after_colon)
+        };
+        if colon {
+            if trim_sp(&self.src[after .. end]).is_empty() {
+                return Some(Kind::Open { container, attrs, marker: Loc::new(start, after) });
+            }
+        } else if matches!(self.src.as_bytes().get(after), Some(b' ' | b'\t')) {
+            return Some(Kind::Line { container, attrs, marker, content: after + 1 });
+        }
+        None
+    }
+
+    fn classify(&self, line: Line) -> Kind {
         let line_toks = line.slice(self.toks);
         let Some(first) = line_toks.iter().find(|t| t.kind != Indent) else {
             return Kind::Blank;
@@ -83,6 +170,9 @@ impl Blocks<'_> {
         }
         if first.kind == FenceOpen {
             return Kind::Fence;
+        }
+        if let Some(kind) = self.marker(line_toks) {
+            return kind;
         }
         let len = first.loc.end - first.loc.start;
         // optional attrs group directly after a marker
@@ -106,7 +196,7 @@ impl Blocks<'_> {
             Hashes => {
                 let Some((_, end)) = after(first.loc) else { return Kind::Other };
                 if matches!(self.src.as_bytes().get(end), Some(b' ' | b'\t')) {
-                    self.diags.push(Diagnostic::too_many_hashes(first.loc, len));
+                    return Kind::TooManyHashes { loc: first.loc, len };
                 }
                 Kind::Other
             }
@@ -131,39 +221,126 @@ impl Blocks<'_> {
     }
 
     fn diagnose_dangling_attrs(&mut self) {
-        let Some((_, loc)) = self.pending.take() else { return };
+        let Some((_, loc)) = self.frame.pending.take() else { return };
         self.diags.push(Diagnostic::unattached_attrs(loc, "no block directly follows these", None));
     }
 
     fn take_attrs(&mut self, own: Attrs) -> Attrs {
-        let mut attrs = self.pending.take().map_or_else(Attrs::default, |(attrs, _)| attrs);
+        let mut attrs = self.frame.pending.take().map_or_else(Attrs::default, |(attrs, _)| attrs);
         attrs.merge(own);
         attrs
     }
 
-    fn flush(&mut self) {
-        let Some((a, b)) = self.para.take() else { return };
-        let leaf = &self.toks[self.lines[a].toks.start .. self.lines[b].toks.end];
-        let (leaf, bare) = match leaf.iter().find(|t| t.kind != Indent) {
-            Some(t)
-                if t.kind == Bare
-                    && matches!(self.src.as_bytes().get(t.loc.end), Some(b' ' | b'\t')) =>
+    fn push_item(&mut self, kind: ListKind, depth: usize, item: Item, marker: Loc) {
+        fn descend(blocks: &mut Vec<Block>, depth: usize) -> (&mut Vec<Block>, usize) {
+            if depth == 0
+                || !matches!(blocks.last(), Some(Block::List { items, .. }) if !items.is_empty())
             {
-                if let Some((_, loc)) = self.pending.take() {
-                    self.diags.push(Diagnostic::unattached_attrs(
-                        loc,
-                        "bare paragraphs don't accept attributes",
-                        Some((t.loc, "this paragraph is bare")),
-                    ));
-                }
-                (Blocks::leaf_from(leaf, t.loc.end), true)
+                return (blocks, 0);
             }
-            _ => (leaf.to_vec(), false),
+            let Block::List { items, .. } = blocks.last_mut().unwrap() else { unreachable!() };
+            let (blocks, reached) = descend(&mut items.last_mut().unwrap().kids, depth - 1);
+            (blocks, reached + 1)
+        }
+
+        let Frame { out, pending, list_open, .. } = &mut self.frame;
+        let required = depth.saturating_sub(1);
+        let (blocks, reached) = if *list_open { descend(out, required) } else { (out, 0) };
+        if reached < required {
+            self.diags.push(Diagnostic::skipped_list_level(marker, required - reached));
+        }
+        if pending.is_none()
+            && *list_open
+            && matches!(blocks.last(), Some(Block::List { kind: found, .. }) if *found == kind)
+        {
+            let Block::List { items, .. } = blocks.last_mut().unwrap() else { unreachable!() };
+            items.push(item);
+        } else {
+            let attrs = pending.take().map_or_else(Attrs::default, |(attrs, _)| attrs);
+            blocks.push(Block::List { kind, items: vec![item], attrs });
+        }
+        *list_open = true;
+    }
+
+    fn flush(&mut self) {
+        let Some(para) = self.frame.para.take() else { return };
+        let Para { first, last, container, trims } = para;
+        let mut leaf = if trims.is_empty() {
+            self.toks[self.lines[first].toks.start .. self.lines[last].toks.end].to_vec()
+        } else {
+            let mut leaf = Vec::new();
+            let mut trims = trims.into_iter().peekable();
+            for n in first ..= last {
+                let line = self.lines[n];
+                let from = match trims.peek() {
+                    Some((trim_line, _)) if *trim_line == n => Some(trims.next().unwrap().1),
+                    _ => None,
+                };
+                if let Some(from) = from {
+                    leaf.extend(Blocks::leaf_from(line.slice(self.toks), from));
+                } else {
+                    leaf.extend_from_slice(line.slice(self.toks));
+                }
+                if n < last {
+                    leaf.push(self.toks[line.toks.end].clone());
+                }
+            }
+            leaf
         };
-        let mut kids = resolve_leaf(self.src, &leaf, &mut self.diags);
-        trim_edges(&mut kids);
-        let attrs = if bare { Attrs::default() } else { self.take_attrs(Attrs::default()) };
-        self.out.push(Block::Para { bare, kids, attrs });
+        let bare_loc = if container.is_none() {
+            leaf.iter()
+                .find(|t| t.kind != Indent)
+                .filter(|t| {
+                    t.kind == Bare
+                        && matches!(self.src.as_bytes().get(t.loc.end), Some(b' ' | b'\t'))
+                })
+                .map(|t| t.loc)
+        } else {
+            None
+        };
+        let bare = if let Some(loc) = bare_loc {
+            if let Some((_, pending_loc)) = self.frame.pending.take() {
+                self.diags.push(Diagnostic::unattached_attrs(
+                    pending_loc,
+                    "bare paragraphs don't accept attributes",
+                    Some((loc, "this paragraph is bare")),
+                ));
+            }
+            leaf = Blocks::leaf_from(&leaf, loc.end);
+            true
+        } else {
+            false
+        };
+        let mut inline_kids = resolve_leaf(self.src, &leaf, self.diags);
+        trim_edges(&mut inline_kids);
+        if let Some((container, own_attrs, marker)) = container {
+            match container {
+                Container::Quote => {
+                    let kids = if inline_kids.is_empty() {
+                        vec![]
+                    } else {
+                        vec![Block::Para {
+                            bare: false,
+                            kids: inline_kids,
+                            attrs: Attrs::default(),
+                        }]
+                    };
+                    let attrs = self.take_attrs(own_attrs);
+                    self.frame.out.push(Block::Quote { kids, attrs });
+                }
+                Container::Item { list, depth } => {
+                    let kids = vec![Block::Para {
+                        bare: true,
+                        kids: inline_kids,
+                        attrs: Attrs::default(),
+                    }];
+                    self.push_item(list, depth, Item { kids, attrs: own_attrs }, marker);
+                }
+            }
+        } else {
+            let attrs = if bare { Attrs::default() } else { self.take_attrs(Attrs::default()) };
+            self.frame.out.push(Block::Para { bare, kids: inline_kids, attrs });
+        }
     }
 
     fn parse_fence(&mut self, n: usize) -> usize {
@@ -187,34 +364,72 @@ impl Blocks<'_> {
         });
         let text = self.src[body_start .. body_end].to_string();
         let attrs = self.take_attrs(info_attrs);
-        self.out.push(Block::Code { lang, text, attrs });
+        self.frame.out.push(Block::Code { lang, text, attrs });
         close.map_or(self.lines.len(), |k| k + 1)
+    }
+
+    fn extent(&self, n: usize, hi: usize) -> usize {
+        let mut end = self.reach[n].min(hi - 1);
+        let mut k = n;
+        while k <= end {
+            end = end.max(self.reach[k].min(hi - 1));
+            k += 1;
+        }
+        end
+    }
+
+    fn find_closer(&self, n: usize, hi: usize, container: Container) -> Option<usize> {
+        let mut depth = 1;
+        let mut k = n + 1;
+        while k < hi {
+            match self.classify(self.lines[k]) {
+                Kind::Open { container: found, .. } if found == container => depth += 1,
+                Kind::Close { container: found, .. } if found == container => {
+                    depth -= 1;
+                    if depth == 0 {
+                        return Some(k);
+                    }
+                }
+                _ => {}
+            }
+            k = self.extent(k, hi) + 1;
+        }
+        None
+    }
+
+    fn parse_child(&mut self, lo: usize, hi: usize) -> Vec<Block> {
+        let parent = std::mem::take(&mut self.frame);
+        self.parse_lines(lo, hi);
+        let child = std::mem::replace(&mut self.frame, parent);
+        child.out
+    }
+
+    fn extend_para(&mut self, first: usize, last: usize) {
+        if let Some(para) = &mut self.frame.para {
+            para.last = last;
+        } else {
+            self.frame.para = Some(Para { first, last, container: None, trims: vec![] });
+        }
     }
 
     fn parse_lines(&mut self, lo: usize, hi: usize) {
         let mut n = lo;
         while n < hi {
-            let mut end = self.reach[n].min(hi - 1);
-            let mut k = n;
-            while k <= end {
-                end = end.max(self.reach[k].min(hi - 1));
-                k += 1;
-            }
+            let end = self.extent(n, hi);
             match self.classify(self.lines[n]) {
-                Kind::Other => {
-                    self.para = Some(self.para.map_or((n, end), |(a, _)| (a, end)));
-                }
+                Kind::Other => self.extend_para(n, end),
                 Kind::Blank => {
                     self.flush();
+                    self.frame.list_open = false;
                     self.diagnose_dangling_attrs();
                 }
                 Kind::AttrLine { attrs, loc } => {
                     self.flush();
-                    if let Some((pending, pending_loc)) = &mut self.pending {
+                    if let Some((pending, pending_loc)) = &mut self.frame.pending {
                         pending.merge(attrs);
                         *pending_loc = (*pending_loc).to(loc);
                     } else {
-                        self.pending = Some((attrs, loc));
+                        self.frame.pending = Some((attrs, loc));
                     }
                 }
                 Kind::Heading { level, attrs: own_attrs, content } => {
@@ -224,14 +439,14 @@ impl Blocks<'_> {
                         .find(|t| t.kind != Indent)
                         .unwrap()
                         .loc;
-                    if let Some((prev, prev_loc)) = self.last_heading
+                    if let Some((prev, prev_loc)) = self.frame.last_heading
                         && level > prev + 1
                     {
                         self.diags.push(Diagnostic::skipped_heading_level(
                             this_loc, level, prev_loc, prev,
                         ));
                     }
-                    self.last_heading = Some((level, this_loc));
+                    self.frame.last_heading = Some((level, this_loc));
                     self.flush();
                     let heading_toks =
                         &self.toks[self.lines[n].toks.start .. self.lines[end].toks.end];
@@ -242,16 +457,83 @@ impl Blocks<'_> {
                     );
                     trim_edges(&mut kids);
                     let attrs = self.take_attrs(own_attrs);
-                    self.out.push(Block::Heading { level, kids, attrs });
+                    self.frame.out.push(Block::Heading { level, kids, attrs });
                 }
                 Kind::HRule { attrs } => {
                     self.flush();
                     let attrs = self.take_attrs(attrs);
-                    self.out.push(Block::HRule { attrs });
+                    self.frame.out.push(Block::HRule { attrs });
                 }
                 Kind::Fence => {
                     n = self.parse_fence(n);
                     continue;
+                }
+                Kind::Line { container, attrs: own_attrs, marker, content } => {
+                    let previous_quote = self
+                        .frame
+                        .para
+                        .as_ref()
+                        .and_then(|para| para.container.as_ref())
+                        .filter(|(kind, ..)| *kind == Container::Quote)
+                        .map(|(_, _, loc)| *loc);
+                    if container == Container::Quote
+                        && let Some(first) = previous_quote
+                    {
+                        self.diags.push(Diagnostic::consecutive_quote_markers(marker, first));
+                        let para = self.frame.para.as_mut().unwrap();
+                        para.trims.push((n, content));
+                        para.last = end;
+                    } else {
+                        self.flush();
+                        self.frame.para = Some(Para {
+                            first: n,
+                            last: end,
+                            container: Some((container, own_attrs, marker)),
+                            trims: vec![(n, content)],
+                        });
+                    }
+                }
+                Kind::Open { container, attrs: own_attrs, marker } => {
+                    self.flush();
+                    let close = self.find_closer(n, hi, container);
+                    let body_hi = close.unwrap_or(hi);
+                    if close.is_none() {
+                        let what = match container {
+                            Container::Quote => "quote",
+                            Container::Item { .. } => "list item",
+                        };
+                        self.diags.push(Diagnostic::unclosed_block(marker, what));
+                    }
+                    let kids = self.parse_child(n + 1, body_hi);
+                    match container {
+                        Container::Quote => {
+                            let attrs = self.take_attrs(own_attrs);
+                            self.frame.out.push(Block::Quote { kids, attrs });
+                        }
+                        Container::Item { list, depth } => {
+                            self.push_item(list, depth, Item { kids, attrs: own_attrs }, marker);
+                        }
+                    }
+                    n = close.map_or(hi, |k| k + 1);
+                    continue;
+                }
+                Kind::Close { container, loc } => {
+                    self.flush();
+                    let opener = match container {
+                        Container::Quote => ">:".to_owned(),
+                        Container::Item { list, depth } => {
+                            let marker = match list {
+                                ListKind::Unordered => "*".repeat(depth),
+                                ListKind::Ordered => format!("{}.", "#".repeat(depth)),
+                            };
+                            format!("{marker}:")
+                        }
+                    };
+                    self.diags.push(Diagnostic::stray_closer(loc, &opener));
+                }
+                Kind::TooManyHashes { loc, len } => {
+                    self.diags.push(Diagnostic::too_many_hashes(loc, len));
+                    self.extend_para(n, end);
                 }
             }
             n = end + 1;
@@ -265,19 +547,8 @@ pub(crate) fn parse_blocks(src: &str, toks: &[Token], diags: &mut Vec<Diagnostic
     let lines = split_lines(toks);
     let spans = pair_chunks(src, toks);
     let reach = reach(toks.len(), &lines, &spans);
-    let mut parser = Blocks {
-        src,
-        toks,
-        lines,
-        spans,
-        reach,
-        out: vec![],
-        para: None,
-        pending: None,
-        last_heading: None,
-        diags,
-    };
+    let mut parser = Blocks { src, toks, lines, spans, reach, frame: Frame::default(), diags };
     let hi = parser.lines.len();
     parser.parse_lines(0, hi);
-    parser.out
+    parser.frame.out
 }

@@ -15,7 +15,7 @@ mod syntax;
 mod token;
 mod verbatim;
 
-pub use diag::{Config, ConfigError, Diagnostic, Secondary, Severity};
+pub use diag::{Config, ConfigError, Diagnostic, Primary, Secondary, Severity};
 pub use loc::Loc;
 
 pub fn render(src: &str) -> String { render_with_diagnostics(src).0 }

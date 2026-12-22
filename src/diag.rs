@@ -50,6 +50,9 @@ register_codes!(
     SKIPPED_HEADING_LEVEL = "skipped-heading-level", Lint;
     BAD_FENCE_INFO = "bad-fence-info", Recovery;
     NESTED_LINK = "nested-link", Lint;
+    REPEATED_QUOTE_MARKER = "repeated-quote-marker", Recovery;
+    MISMATCHED_CLOSER = "mismatched-closer", Recovery;
+    SKIPPED_LIST_LEVEL = "skipped-list-level", Lint;
 );
 
 impl Diagnostic {
@@ -135,6 +138,29 @@ impl Diagnostic {
         Self::new(NESTED_LINK.name, open, "link contains another link")
             .primary(dest, "this link is left as plain text")
             .secondary(inner, "this link is kept instead")
+    }
+
+    pub(crate) fn consecutive_quote_markers(loc: Loc, first: Loc) -> Self {
+        Self::new(REPEATED_QUOTE_MARKER.name, loc, "repeated quote marker")
+            .label("unnecessary: quote lines continue on their own")
+            .secondary(first, "quote starts here")
+    }
+
+    pub(crate) fn stray_closer(loc: Loc, opener: &str) -> Self {
+        Self::new(MISMATCHED_CLOSER.name, loc, "closer without an opener")
+            .label(format!("no matching {opener} is open"))
+    }
+
+    pub(crate) fn skipped_list_level(loc: Loc, missing: usize) -> Self {
+        Self::new(
+            SKIPPED_LIST_LEVEL.name,
+            loc,
+            format!(
+                "list item skips {missing} nesting level{}",
+                if missing == 1 { "" } else { "s" }
+            ),
+        )
+        .label("no preceding list item exists to nest under")
     }
 }
 

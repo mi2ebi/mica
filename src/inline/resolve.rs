@@ -123,7 +123,7 @@ pub(crate) fn resolve_leaf(src: &str, toks: &[Token], diags: &mut Vec<Diagnostic
                     continue;
                 };
                 let image = *image;
-                let nested = links.iter().find(|link| link.start > open.loc.start);
+                let nested = links.get(links.partition_point(|link| link.start <= open.loc.start));
                 let dest = if src[t.loc.end ..].starts_with('(') {
                     parse_dest(src, t.loc.end)
                 } else {
@@ -145,6 +145,7 @@ pub(crate) fn resolve_leaf(src: &str, toks: &[Token], diags: &mut Vec<Diagnostic
                 let inner = process_runs(src, inner, diags);
                 if let Some((dest, end)) = dest {
                     let node = if image {
+                        links.truncate(links.partition_point(|link| link.start < open.loc.start));
                         Inline::Image {
                             src: dest,
                             alt: plain_text(&inner),

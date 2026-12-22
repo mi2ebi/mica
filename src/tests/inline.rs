@@ -149,6 +149,11 @@ fn brackets() {
         ("[a](b c)", vec![t("[a](b c)")]),
         ("a ] b", vec![t("a ] b")]),
         ("[a [b](c) d](e)", vec![t("[a "), link("c", vec![t("b")]), t(" d](e)")]),
+        ("[![x [a](b)](c)](d)", vec![link("d", vec![Image {
+            src: "c".into(),
+            alt: "x a".into(),
+            attrs: Attrs::default(),
+        }])]),
     ];
     for (src, want) in cases {
         assert_eq!(resolve(src), want, "input {src:?}");

@@ -25,8 +25,18 @@ pub struct Attrs {
 impl Attrs {
     pub(crate) fn merge(&mut self, other: Self) {
         self.classes.extend(other.classes);
-        self.id = other.id.or_else(|| self.id.take());
-        self.rest.extend(other.rest);
+        if other.id.is_some() {
+            self.id = other.id;
+        }
+        for (key, value) in other.rest {
+            if let Some((_, existing)) =
+                self.rest.iter_mut().find(|(k, _)| k.eq_ignore_ascii_case(&key))
+            {
+                *existing = value;
+            } else {
+                self.rest.push((key, value));
+            }
+        }
     }
 
     pub(crate) fn looks_intentional(&self) -> bool {
@@ -117,10 +127,23 @@ pub(crate) fn trim_edges(kids: &mut Vec<Inline>) {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum ListKind {
+    Unordered,
+    Ordered,
+}
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct Item {
+    pub kids: Vec<Block>,
+    pub attrs: Attrs,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum Block {
     Para { bare: bool, kids: Vec<Inline>, attrs: Attrs },
     Heading { level: u8, kids: Vec<Inline>, attrs: Attrs },
     HRule { attrs: Attrs },
     Code { lang: Option<String>, text: String, attrs: Attrs },
+    Quote { kids: Vec<Self>, attrs: Attrs },
+    List { kind: ListKind, items: Vec<Item>, attrs: Attrs },
 }

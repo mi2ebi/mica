@@ -1,11 +1,9 @@
 no particular order
 
-- [~] blocks
-  - [ ] lists: * ul, #. ol, ; dt : dd, repeat *#;: to nest
-  - [ ] blockquotes
+- [-] blocks
+  - [ ] lists: * ul, #. ol, ; dt = dd, repeat *#;= to nest
   - [ ] tables
-  - [ ] oh, checkbox lists maaaaaaybe?
-  - [ ] even blockier versions of block things eg list items with multiple stuff in them
+  - [-] even blockier versions of block things eg list items with multiple stuff in them
 - [ ] html tags <name>{attrs}xyz</name>
 - [ ] plugins/directives/whatever
   - [ ] verbatim: `xyz`{=name}
@@ -14,4 +12,4 @@ no particular order
   - [ ] man how are these gonna work.
 - [ ] html & custom entities
 - [ ] document(←verb) precedence
-- [ ] lints
+- [-] lints

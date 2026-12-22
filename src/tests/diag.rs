@@ -115,9 +115,43 @@ fn expected_diagnostics() {
         // fine: images are exempt in both directions, spans and code aren't
         // links
         ("![x [a](b)](c)", &[]),
+        ("[![x [a](b)](c)](d)", &[]),
         ("[![a](b)](c)", &[]),
         ("[a [b]{.x} c](d)", &[]),
         ("[a `[b](c)` d](e)", &[]),
+        // consecutive-quote-marker
+        ("> a\n> b", &[d!("repeated-quote-marker", 4, 5)]),
+        ("> a\nb\n> c", &[d!("repeated-quote-marker", 6, 7)]),
+        ("> a\n\n> b", &[]),
+        ("> a", &[]),
+        // unclosed quotes (EOF closes them)
+        (">:\na", &[d!("unclosed-block", 0, 2)]),
+        ("a\n>:\nb", &[d!("unclosed-block", 2, 4)]),
+        // a closer pairs with the innermost opener, so the outer one is
+        // unclosed
+        (">:\n>:\na\n:>", &[d!("unclosed-block", 0, 2)]),
+        // stray closers
+        (":>", &[d!("mismatched-closer", 0, 2)]),
+        ("a\n:>", &[d!("mismatched-closer", 2, 4)]),
+        (">:\na\n:>\n:>", &[d!("mismatched-closer", 8, 10)]),
+        // fine
+        (">:\na\n:>", &[]),
+        (">:\n```\n:>\n```\n:>", &[]),
+        (">:\n`a\n:>`\n:>", &[]),
+        // attrs dangling inside a quote are diagnosed at the quote's end
+        (">:\n{#x}\n:>", &[d!("unattached-attrs", 3, 7)]),
+        // lists
+        (">:\n####### x\n:>", &[d!("too-many-hashes", 3, 10)]),
+        ("*:\na", &[d!("unclosed-block", 0, 2)]),
+        ("#.:\na", &[d!("unclosed-block", 0, 3)]),
+        (":*", &[d!("mismatched-closer", 0, 2)]),
+        (":#.", &[d!("mismatched-closer", 0, 3)]),
+        ("** a", &[d!("skipped-list-level", 0, 2)]),
+        ("* a\n*** b", &[d!("skipped-list-level", 4, 7)]),
+        ("* a\n\n** b", &[d!("skipped-list-level", 5, 7)]),
+        ("* a\n** b", &[]),
+        ("* a\n{.x}\n* b", &[]),
+        ("*:\n{#x}\n:*", &[d!("unattached-attrs", 3, 7)]),
     ];
     for &(src, expected) in cases {
         let actual: Vec<_> = diagnose(src)
@@ -146,6 +180,8 @@ fn secondary_spans() {
         ("[[a](b)](c)", "nested-link", &[(1, 7)]),
         ("[a [b](c) [d](e) f](g)", "nested-link", &[(3, 9)]),
         ("[a [b [c](d) e](f) g](h)", "nested-link", &[(6, 12)]),
+        ("> a\n> b", "repeated-quote-marker", &[(0, 1)]),
+        (":>", "mismatched-closer", &[]),
     ];
     for &(src, code, expected) in cases {
         let diags = diagnose(src);
@@ -233,6 +269,22 @@ fn wording() {
             "link contains another link",
             &["this link is left as plain text"],
             Some("this link is kept instead"),
+        ),
+        (
+            "> a\n> b",
+            "repeated quote marker",
+            &["unnecessary: quote lines continue on their own"],
+            Some("quote starts here"),
+        ),
+        (":>", "closer without an opener", &["no matching >: is open"], None),
+        (">:\na", "unclosed quote", &["opened here and never closed"], None),
+        (":*", "closer without an opener", &["no matching *: is open"], None),
+        ("*:\na", "unclosed list item", &["opened here and never closed"], None),
+        (
+            "** a",
+            "list item skips 1 nesting level",
+            &["no preceding list item exists to nest under"],
+            None,
         ),
     ];
     for &(src, message, labels, secondary) in cases {

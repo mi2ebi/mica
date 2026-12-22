@@ -90,11 +90,11 @@ pub(crate) fn parse_attrs(src: &str, at: usize) -> Option<(Attrs, usize)> {
         return None; // reserved for directives
     }
     let mut attrs = Attrs::default();
-    let mut count = 0;
+    let mut any = false;
     loop {
         rest = rest.trim_start_matches([' ', '\t']);
         if let Some(after) = rest.strip_prefix('}') {
-            return (count > 0).then(|| (attrs, src.len() - after.len()));
+            return any.then(|| (attrs, src.len() - after.len()));
         }
         let first = rest.chars().next()?;
         if first == '#' || first == '.' {
@@ -127,9 +127,29 @@ pub(crate) fn parse_attrs(src: &str, at: usize) -> Option<(Attrs, usize)> {
                 }
                 None => None,
             };
-            attrs.rest.push((key, value));
+            match key.to_ascii_lowercase().as_str() {
+                "class" => {
+                    if let Some(value) = value {
+                        attrs.classes.extend(value.split_whitespace().map(str::to_string));
+                    }
+                }
+                "id" => {
+                    if let Some(value) = value {
+                        attrs.id = Some(value);
+                    }
+                }
+                _ => {
+                    if let Some((_, existing)) =
+                        attrs.rest.iter_mut().find(|(k, _)| k.eq_ignore_ascii_case(&key))
+                    {
+                        *existing = value;
+                    } else {
+                        attrs.rest.push((key, value));
+                    }
+                }
+            }
         }
-        count += 1;
+        any = true;
         if !rest.starts_with([' ', '\t', '}']) {
             return None;
         }

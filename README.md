@@ -1,109 +1,129 @@
 # mica
 
-a markuplang taking inspiration from
-[kami](https://github.com/Lilith-In-Starlight/kami-parser), my
-friend's "machine-first human-also-first" markup language. the
-etymology of mica is probably obvious from that. it doesn't stand for
-anything.
+a markuplang taking inspiration from [kami](https://github.com/Lilith-In-Starlight/kami-parser), my friend's "machine-first human-also-first" markup language. the etymology of mica is probably obvious from that. it doesn't stand for anything.
 
 very much a work in progress
 
-the renderer is not a sanitizer, i.e. it won't stop you from writing
-Bad Evil html
+the renderer is not a sanitizer, i.e. it won't stop you from writing Bad Evil html
 
 ## implemented syntax
 
-`%%` starts a line comment
+### parsing
+
+adjacent nonblank lines are joined into a single paragraph. newlines are preserved, but unless you're doing some css trickery this shouldn't affect how the html appears when rendered.
+
+**ascii whitespace** is a space u+0020 or a tab u+0009. block markers can have any amount of ascii whitespace before them and must have at least one ascii whitespace between itself and its content
+
+### verbatim and comments
+
+verbatim regions are created with backticks and win over everything wrt precedence, except possibly comments
+
+**inline verbatim regions** look like `` `this` ``, with at least 1 backtick and the same number of backticks on either side. they can span multiple lines, causing the newlines to become spaces. one leading and trailing space is stripped if both are present and the content isn't entirely whitespace. the *closing* run of backticks may be followed directly by attributes (below)
+
+**fenced verbatim regions** are similar except that the backticks are on their own lines, there are at least 3 backticks, and the *opening* fence can have an optional language and attributes, e.g.
+````mic 
+```rust{.example}
+fn main() {}
+```
+````
+this becomes `<pre class="example"><code class="language-rust">fn main() {}</code></pre>`
+
+**inline comments** start with `%%` and consume the rest of the line, unless the comment marker is inside a matched code span
+
+**block comments** are surrounded by lines containing the same number of `%`s, so long as that number is at least 3 and the `%`s are the only thing on their respective lines.
+```mic
+%% inline comment 
+
+%%%
+block comment
+%%%
+```
 
 ### blocks
 
-````mic
-a paragraph. lines are joined %% soft break
-into one paragraph,
+**paragraphs** are the default block. certain block markers have both a **line form** (the usual) and a **container form** which allowe it to contain other blocks. the container form for a given line form, say `@{attrs} content` (hypothetical), is always `@:{attrs}\ncontent\n:@`
 
-and a blank line starts the next one.
+`<> ` at the start of a paragraph suppresses the `<p>` tag; this is called a **bare paragraph** 
 
-<> creates a bare paragraph (no \<p>)
-
+**headings** start with `# ` through `###### `. attributes can go directly after the hashes
+```mic
 # h1
-through
-###### h6
-
---- %% hr
-
-```rust
-fenced code. the closing fence must be exactly as long
-as the opening one
+## h2
+###{#myh3} my h3
 ```
-````
 
-spaces and tabs before block markers are ignored. a fence's info
-string is a language, attrs, or both (`` ```rust{#x} ``), and can't
-contain backticks
+**horizontal rules** are lines containing at least 3 hyphens, optionally followed by attributes and whitespace
+
+**blockquotes** can use line form or container form. in the line form, continuations are automatic for 1 paragraph; if you need to quote multiple paragraphs or anything else, use the block form:
+```mic
+> quoted p
+the same quoted p
+
+>:{.pullquote}
+# quoted h1
+<> quoted bare p
+:>
+```
 
 ### attributes
 
+`{#id .class key=value flag}` in any order. attributes are often called **attrs** for short
+
+values can be un- or single- or double-quoted. quoted values can contain spaces
+
+attributes can go in three places:
+
+**attr lines** are attrs on their own line. they attach to the next block or disappear if there isn't one. multiple consecutive attr lines merge together.
 ```mic
-{#id .class key=value flag} %% on its own line, applies to the next block
-# heading
-
-#{.x} heading %% or right after the marker
-
-*bold*{.x} `code`{#y}
-[link](href){.z}
+{#intro}
+{.important}
+# Introduction
 ```
 
-attributes can include `#id` and `.class` as shorthand, and otherwise
-`key`, `key=value`, `key='quoted'` or `key="quoted"`.
+**block attrs** go directly after a(n opening) block marker:
+```mic
+#{.class} heading
+>:{.pull}
+quoted stuff
+:>
+```
 
-inline attrs must directly follow the thing they attach to. after
-whitespace, or with nothing to attach to, `{...}` is literal text. a
-group containing `%%` is never attrs
+**inline attrs** go directly after the entire thing they attach to:
+```mic
+**strong**{.red}
+[a](https://example.com){.external}
+```
+
+"directly" means no intervening whitespace is permitted either
 
 ### inline
 
-| write   | get        | write   | get     |
-|---------|------------|---------|---------|
-| `*a*`   | `<b>`      | `^a^`   | `<sup>` |
-| `**a**` | `<strong>` | `~a~`   | `<sub>` |
-| `_a_`   | `<i>`      | `^^a^^` | `<ins>` |
-| `__a__` | `<em>`     | `~~a~~` | `<del>` |
-| `+a+`   | `<u>`      | `;;a;;` | `<dfn>` |
+| write   | get        |
+|---------|------------|
+| `*a*`   | `<b>`      |
+| `**a**` | `<strong>` |
+| `_a_`   | `<i>`      |
+| `__a__` | `<em>`     |
+| `^a^`   | `<sup>`    |
+| `^^a^^` | `<ins>`    |
+| `~a~`   | `<sub>`    |
+| `~~a~~` | `<del>`    |
+| `+a+`   | `<u>`      |
+| `;;a;;` | `<dfn>`    |
 
-`*`, `^` and `~` work mid-word (`H~2~O`). `_`, `+` and `;;` only work at
-word boundaries
+`* ^ ~` are **permissive** and can work mid-word. `_ + ;` are **strict** and only work at word boundaries
 
-```mic
-`code` ``a ` b`` %% longer fences hold backticks
-
-[a](href) [a](<href with spaces>)
-![alt](src) %% image
-
-[span]{.class #id data-key=value}
-[nothing] %% brackets without attrs/url after them stay literal
-
-line ending in a backslash\
-is a hard break (\<br />)
+a backslash before punctuation or a symbol escapes it
 ```
-
-no special syntax for titles besides `{title='...'}`
-
-### comments and escapes
-
+\*not bold*
 ```
-%% a comment, to the end of the line, anywhere outside code
+verbatim wins, though, so to prevent a verbatim region from forming you may only escape the *first opening* backtick
 
-text %% so this is trimmed too
+a backslash immediately before a newline produces a hard break `<br />`
 
-%%%
-a block comment: the opener and closer are on their own lines
-and must be the same length
-%%%
+brackets do a few different things:
+* **links:** `[a](href)`, `[a](<href with spaces>)`. destinations can contain balaced parentheses
+* **images**: `![alt](src)`. the alt can contain mica, but the formatting will be discarded, e.g. `![*b*](src)` will just result in `<img src="src" alt="b" />`
+* **spans:** `[span]{attrs}`
 
-\* a backslash before punctuation makes it literal
-\%% even a comment starter
-```
-
-verbatim wins, meaning `%%` inside a code span or fence is literal,
-and otherwise comments hide any backticks after them.
-
+without a destination or attrs, brackets are literal
