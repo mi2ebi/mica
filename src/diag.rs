@@ -158,6 +158,11 @@ impl Diagnostic {
                 loc,
                 format!("list depth jumps from {prev_depth} to {depth}"),
             )
+            .label(if depth == prev_depth + 2 {
+                format!("skips depth {}", prev_depth + 1)
+            } else {
+                format!("skips depths {} to {}", prev_depth + 1, depth - 1)
+            })
             .secondary(prev_loc, format!("previous item is at depth {prev_depth}"))
         } else {
             Self::new(SKIPPED_LIST_LEVEL.name, loc, format!("list starts at depth {depth}"))

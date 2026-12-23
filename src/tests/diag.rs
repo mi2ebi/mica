@@ -153,6 +153,11 @@ fn expected_diagnostics() {
         ("* a\n{.x}\n* b", &[]),
         ("*:\n{#x}\n:*", &[d!("unattached-attrs", 3, 7)]),
         ("* a\n*** b\n*** c", &[d!("skipped-list-level", 4, 7)]),
+        // definition lists
+        ("; a\n= b\n** c", &[]),
+        (":;", &[d!("mismatched-closer", 0, 2)]),
+        (":=", &[d!("mismatched-closer", 0, 2)]),
+        ("=:\na", &[d!("unclosed-block", 0, 2)]),
     ];
     for &(src, expected) in cases {
         let actual: Vec<_> = diagnose(src)
@@ -197,6 +202,7 @@ fn secondary_spans() {
 
 #[test]
 fn primary_spans() {
+    #![allow(clippy::type_complexity, reason = "")]
     let cases: &[(&str, &str, &[(usize, usize)])] = &[
         ("[a [b](c) d](e)", "nested-link", &[(0, 1), (11, 15)]),
         ("[[a](b)](c)", "nested-link", &[(0, 1), (7, 11)]),
@@ -282,6 +288,7 @@ fn wording() {
         (":*", "closer without an opener", &["no matching *: is open"], None),
         ("*:\na", "unclosed list item", &["opened here and never closed"], None),
         ("** a", "list starts at depth 2", &[], None),
+        (":=", "closer without an opener", &["no matching =: is open"], None),
     ];
     for &(src, message, labels, secondary) in cases {
         let diags = diagnose(src);

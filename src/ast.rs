@@ -131,11 +131,38 @@ pub(crate) fn trim_edges(kids: &mut Vec<Inline>) {
 pub(crate) enum ListKind {
     Unordered,
     Ordered,
+    Definition,
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum ItemKind {
+    Unordered,
+    Ordered,
+    Term,
+    Definition,
+}
+impl ItemKind {
+    pub(crate) const fn list_kind(self) -> ListKind {
+        match self {
+            Self::Unordered => ListKind::Unordered,
+            Self::Ordered => ListKind::Ordered,
+            Self::Term | Self::Definition => ListKind::Definition,
+        }
+    }
+
+    pub(crate) fn marker(self, depth: usize) -> String {
+        match self {
+            Self::Unordered => "*".repeat(depth),
+            Self::Ordered => format!("{}.", "#".repeat(depth)),
+            Self::Term => ";".to_owned(),
+            Self::Definition => "=".to_owned(),
+        }
+    }
 }
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Item {
     pub kids: Vec<Block>,
     pub attrs: Attrs,
+    pub kind: ItemKind,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]

@@ -1,7 +1,7 @@
 //! Splits the token stream into lines and groups lines into blocks.
 
 use crate::{
-    ast::{Attrs, Block, Item, ListKind, trim_edges},
+    ast::{Attrs, Block, Item, ItemKind, trim_edges},
     chars::trim_sp,
     diag::Diagnostic,
     inline::{
@@ -20,8 +20,26 @@ use crate::{
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Container {
     Quote,
-    Item { list: ListKind, depth: usize },
+    Item { kind: ItemKind, depth: usize },
 }
+
+fn list_marker(s: &str) -> Option<(ItemKind, usize, usize)> {
+    let bytes = s.as_bytes();
+    match bytes.first()? {
+        b'*' => {
+            let depth = bytes.iter().take_while(|&&b| b == b'*').count();
+            Some((ItemKind::Unordered, depth, depth))
+        }
+        b'#' => {
+            let depth = bytes.iter().take_while(|&&b| b == b'#').count();
+            (bytes.get(depth) == Some(&b'.')).then_some((ItemKind::Ordered, depth, depth + 1))
+        }
+        b';' => Some((ItemKind::Term, 1, 1)),
+        b'=' => Some((ItemKind::Definition, 1, 1)),
+        _ => None,
+    }
+}
+
 enum Kind {
     Blank,
     AttrLine { attrs: Attrs, loc: Loc },
@@ -100,22 +118,13 @@ impl Blocks<'_> {
         if let Some(marker) = rest.strip_prefix(':') {
             let container = marker.strip_prefix('>').map_or_else(
                 || {
-                    let bytes = marker.as_bytes();
-                    let (list, depth, len) = if bytes.first() == Some(&b'*') {
-                        let depth = bytes.iter().take_while(|&&b| b == b'*').count();
-                        (ListKind::Unordered, depth, depth)
-                    } else if bytes.first() == Some(&b'#') {
-                        let depth = bytes.iter().take_while(|&&b| b == b'#').count();
-                        (ListKind::Ordered, depth, depth + 1)
-                    } else {
-                        (ListKind::Unordered, 0, 0)
-                    };
-                    (depth > 0
-                        && (list == ListKind::Unordered || bytes.get(depth) == Some(&b'.'))
-                        && trim_sp(&marker[len ..]).is_empty())
-                    .then_some(Container::Item { list, depth })
+                    list_marker(marker).and_then(|(kind, depth, len)| {
+                        trim_sp(&marker[len ..])
+                            .is_empty()
+                            .then_some(Container::Item { kind, depth })
+                    })
                 },
-                |after_quote| (trim_sp(after_quote).is_empty()).then_some(Container::Quote),
+                |after_quote| trim_sp(after_quote).is_empty().then_some(Container::Quote),
             );
             if let Some(container) = container {
                 return Some(Kind::Close { container, loc: Loc::new(start, end) });
@@ -124,15 +133,8 @@ impl Blocks<'_> {
         // opening and inline markers
         let (container, marker_len) = if rest.starts_with('>') {
             (Container::Quote, 1)
-        } else if rest.starts_with('*') {
-            let depth = rest.bytes().take_while(|&b| b == b'*').count();
-            (Container::Item { list: ListKind::Unordered, depth }, depth)
-        } else if rest.starts_with('#') {
-            let depth = rest.bytes().take_while(|&b| b == b'#').count();
-            if rest.as_bytes().get(depth) != Some(&b'.') {
-                return None;
-            }
-            (Container::Item { list: ListKind::Ordered, depth }, depth + 1)
+        } else if let Some((kind, depth, len)) = list_marker(rest) {
+            (Container::Item { kind, depth }, len)
         } else {
             return None;
         };
@@ -231,7 +233,7 @@ impl Blocks<'_> {
         attrs
     }
 
-    fn push_item(&mut self, kind: ListKind, depth: usize, item: Item, marker: Loc) {
+    fn push_item(&mut self, depth: usize, item: Item, marker: Loc) {
         fn descend(blocks: &mut Vec<Block>, depth: usize) -> &mut Vec<Block> {
             if depth == 0
                 || !matches!(blocks.last(), Some(Block::List { items, .. }) if !items.is_empty())
@@ -242,6 +244,7 @@ impl Blocks<'_> {
             descend(&mut items.last_mut().unwrap().kids, depth - 1)
         }
 
+        let kind = item.kind.list_kind();
         let Frame { out, pending, list_stack, .. } = &mut self.frame;
         if !matches!(out.last(), Some(Block::List { .. })) {
             list_stack.clear();
@@ -339,13 +342,13 @@ impl Blocks<'_> {
                     let attrs = self.take_attrs(own_attrs);
                     self.frame.out.push(Block::Quote { kids, attrs });
                 }
-                Container::Item { list, depth } => {
+                Container::Item { kind, depth } => {
                     let kids = vec![Block::Para {
                         bare: true,
                         kids: inline_kids,
                         attrs: Attrs::default(),
                     }];
-                    self.push_item(list, depth, Item { kids, attrs: own_attrs }, marker);
+                    self.push_item(depth, Item { kids, attrs: own_attrs, kind }, marker);
                 }
             }
         } else {
@@ -521,8 +524,8 @@ impl Blocks<'_> {
                             let attrs = self.take_attrs(own_attrs);
                             self.frame.out.push(Block::Quote { kids, attrs });
                         }
-                        Container::Item { list, depth } => {
-                            self.push_item(list, depth, Item { kids, attrs: own_attrs }, marker);
+                        Container::Item { kind, depth } => {
+                            self.push_item(depth, Item { kids, attrs: own_attrs, kind }, marker);
                         }
                     }
                     n = close.map_or(hi, |k| k + 1);
@@ -532,13 +535,7 @@ impl Blocks<'_> {
                     self.flush();
                     let opener = match container {
                         Container::Quote => ">:".to_owned(),
-                        Container::Item { list, depth } => {
-                            let marker = match list {
-                                ListKind::Unordered => "*".repeat(depth),
-                                ListKind::Ordered => format!("{}.", "#".repeat(depth)),
-                            };
-                            format!("{marker}:")
-                        }
+                        Container::Item { kind, depth } => format!("{}:", kind.marker(depth)),
                     };
                     self.diags.push(Diagnostic::stray_closer(loc, &opener));
                 }

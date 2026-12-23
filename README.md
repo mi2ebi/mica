@@ -102,6 +102,33 @@ attrs after the marker go on the item (`*{.done} a`, `*:{.done}`). an attr line 
 *{.urgent} eggs
 ```
 
+### definition lists
+
+`; ` makes a term and `= ` makes a definition. adjacent terms and definitions form one list, in any number and order
+```mic
+; mica
+= a markup language
+= a shiny mineral
+```
+
+lazy continuation, attributes, and blank lines work like they do for other lists. the container forms are `;:` to `:;` and `=:` to `:=`
+```mic
+; term
+=:
+first paragraph
+ 
+second paragraph
+:=
+```
+
+`;` and `=` don't nest by repeating them: `;; ` and `== ` are literal. to put a definition list inside a definition, use a container. `*` and `#.` lists can nest under a term or definition as usual
+```mic
+; fruit
+= things like
+** apples
+** pears
+```
+
 ### attributes
 
 `{#id .class key=value flag}` in any order. attributes are often called **attrs** for short

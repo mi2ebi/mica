@@ -72,6 +72,10 @@ const SOURCES: &[&str] = &[
     "*:\n```\n:*",
     ":**",
     ":#",
+    "; a\n= b\n** c",
+    ";{.x} a\n=:{.y}\nb\n:=",
+    "=:\n;:\n:=\n:;",
+    ":=",
 ];
 
 fn survives(s: &str) -> bool { catch_unwind(|| drop(render(s))).is_ok() }

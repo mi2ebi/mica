@@ -211,6 +211,36 @@ fn lists() {
         assert_eq!(render(src), want, "input {src:?}");
     }
 }
+#[test]
+fn definition_lists() {
+    let dt = |inner: &str| format!("<dt>\n{inner}</dt>\n");
+    let dd = |inner: &str| format!("<dd>\n{inner}</dd>\n");
+    let dl = |items: &[&str]| format!("<dl>\n{}</dl>\n", items.concat());
+    let (a, b) = (dt("a\n"), dd("b\n"));
+    let cases: Vec<(&str, String)> = vec![
+        ("; a\n= b", dl(&[&a, &b])),
+        ("; a\n; b\n= c\n= d", dl(&[&a, &dt("b\n"), &dd("c\n"), &dd("d\n")])),
+        ("; a\nb", dl(&[&dt("a\nb\n")])),
+        ("; a\n\n= b", dl(&[&a]) + &dl(&[&b])),
+        (";:\na\n:;\n=:\nb\n\nc\n:=", dl(&[&dt("<p>a</p>\n"), &dd("<p>b</p>\n<p>c</p>\n")])),
+        ("; a\n= b\n** c", dl(&[&a, &dd("b\n<ul>\n<li>\nc\n</li>\n</ul>\n")])),
+        ("=:\n; a\n= b\n:=", dl(&[&dd(&dl(&[&a, &b]))])),
+        ("* a\n; b", "<ul>\n<li>\na\n</li>\n</ul>\n".to_string() + &dl(&[&dt("b\n")])),
+        (
+            "{.x}\n;{.y} a\n={.z} b",
+            "<dl class=\"x\">\n<dt class=\"y\">\na\n</dt>\n<dd class=\"z\">\nb\n</dd>\n</dl>\n"
+                .into(),
+        ),
+        ("x\n= y", "<p>x</p>\n".to_string() + &dl(&[&dd("y\n")])),
+        (";; a", "<p>;; a</p>\n".into()),
+        ("== a", "<p>== a</p>\n".into()),
+        (";a", "<p>;a</p>\n".into()),
+        ("\\= a", "<p>= a</p>\n".into()),
+    ];
+    for (src, want) in cases {
+        assert_eq!(render(src), want, "input {src:?}");
+    }
+}
 
 #[test]
 fn attr_keys() {
