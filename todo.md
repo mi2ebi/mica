@@ -1,15 +1,20 @@
 no particular order
 
 - [ ] ==mark==
+- [ ] furigana somehow
 - [-] blocks
-  - [ ] definition lists: ; dt = dd
-  - [ ] tables
   - [-] even blockier versions of block things eg list items with multiple stuff in them
+  - [ ] divs [: :]
+  - [ ] figure !: :!
+  - [ ] details +: :+
+  - [ ] generalize `+ line` for captions to summary and figcaption
+- [ ] entire document mode (instead of just body contents)
+  - [ ] attach a stylesheet from a file
 - [ ] html tags <name>{attrs}xyz</name>
 - [ ] plugins/directives/whatever
-  - [ ] verbatim: `xyz`{=name}
-  - [ ] silicate: <=name>xyz</=name>
-  - [ ] empty/void/? eg output of toc, footnote list, etc
+  - [ ] verbatim: `xyz`{=name}, ```{=name}
+  - [ ] silicate: [xyz]{=name}, *xyz*{=name} etc, [:{=name}\nxyz\n:]
+  - [ ] empty/void/? eg output of toc, footnote list, etc. []{=toc}?
   - [ ] man how are these gonna work.
 - [ ] html & custom entities
 - [ ] document(←verb) precedence

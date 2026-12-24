@@ -158,6 +158,17 @@ fn expected_diagnostics() {
         (":;", &[d!("mismatched-closer", 0, 2)]),
         (":=", &[d!("mismatched-closer", 0, 2)]),
         ("=:\na", &[d!("unclosed-block", 0, 2)]),
+        // tables
+        ("|< |", &[d!("bad-table-span", 0, 2)]),
+        ("|^ |", &[d!("bad-table-span", 0, 2)]),
+        ("| a |< |\n|^ | b |", &[d!("bad-table-span", 0, 3)]),
+        ("|<b |", &[d!("missing-table-cell-space", 0, 1)]),
+        ("| b|", &[d!("missing-table-cell-space", 2, 3)]),
+        ("|:\na\n:| x", &[d!("unclosed-table-row", 5, 7)]),
+        ("| a | b |\n| c |", &[d!("uneven-table-row", 10, 11)]),
+        (":|", &[d!("mismatched-closer", 0, 2)]),
+        ("|:\na", &[d!("unclosed-block", 0, 2)]),
+        ("| a |< |\n|^ |< |", &[]),
     ];
     for &(src, expected) in cases {
         let actual: Vec<_> = diagnose(src)
@@ -188,6 +199,7 @@ fn secondary_spans() {
         ("[a [b [c](d) e](f) g](h)", "nested-link", &[(6, 12)]),
         ("> a\n> b", "repeated-quote-marker", &[(0, 1)]),
         (":>", "mismatched-closer", &[]),
+        ("| td | td |\n|^ |< |", "bad-table-span", &[(15, 17)]),
     ];
     for &(src, code, expected) in cases {
         let diags = diagnose(src);
@@ -208,6 +220,7 @@ fn primary_spans() {
         ("[[a](b)](c)", "nested-link", &[(0, 1), (7, 11)]),
         ("[a [b](c) [d](e) f](g)", "nested-link", &[(0, 1), (18, 22)]),
         ("[a [b [c](d) e](f) g](h)", "nested-link", &[(0, 1), (20, 24)]),
+        ("| td | td |\n|^ |< |", "bad-table-span", &[(0, 4)]),
     ];
     for &(src, code, expected) in cases {
         let diags = diagnose(src);

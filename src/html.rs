@@ -5,7 +5,7 @@ use std::fmt::Write as _;
 use crate::ast::{
     Attrs, Block,
     Inline::{self, Code, HardBreak, SoftBreak, Styled, Text},
-    ItemKind, ListKind, Style,
+    ItemKind, ListKind, Row, Style,
 };
 
 impl Style {
@@ -88,6 +88,30 @@ pub(crate) fn render_attrs(attrs: &Attrs) -> String {
     s
 }
 
+pub(crate) fn render_rows(rows: &[Row]) -> String {
+    rows.iter().fold(String::new(), |mut out, row| {
+        let _ = writeln!(out, "<tr{}>", render_attrs(&row.attrs));
+        for cell in &row.cells {
+            let _ = write!(
+                out,
+                "<{}{}",
+                if cell.header { "th" } else { "td" },
+                render_attrs(&cell.attrs),
+            );
+            if cell.rowspan > 1 {
+                let _ = write!(out, r#" rowspan="{}""#, cell.rowspan);
+            }
+            if cell.colspan > 1 {
+                let _ = write!(out, r#" colspan="{}""#, cell.colspan);
+            }
+            let tag = if cell.header { "th" } else { "td" };
+            let _ = write!(out, ">\n{}</{tag}>\n", render_blocks(&cell.kids));
+        }
+        out.push_str("</tr>\n");
+        out
+    })
+}
+
 pub(crate) fn render_blocks(blocks: &[Block]) -> String {
     blocks
         .iter()
@@ -134,6 +158,20 @@ pub(crate) fn render_blocks(blocks: &[Block]) -> String {
                     out
                 });
                 format!("<{tag}{}>\n{items}</{tag}>\n", render_attrs(attrs))
+            }
+            Block::Table { caption, head, body, attrs } => {
+                let mut out = format!("<table{}>\n", render_attrs(attrs));
+                if !caption.is_empty() {
+                    let _ = writeln!(out, "<caption>{}</caption>", render_inline(caption));
+                }
+                if !head.is_empty() {
+                    let _ = writeln!(out, "<thead>\n{}</thead>", render_rows(head));
+                }
+                if !body.is_empty() {
+                    let _ = writeln!(out, "<tbody>\n{}</tbody>", render_rows(body));
+                }
+                out.push_str("</table>\n");
+                out
             }
         })
         .collect()

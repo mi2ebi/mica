@@ -53,6 +53,10 @@ register_codes!(
     REPEATED_QUOTE_MARKER = "repeated-quote-marker", Recovery;
     MISMATCHED_CLOSER = "mismatched-closer", Recovery;
     SKIPPED_LIST_LEVEL = "skipped-list-level", Lint;
+    BAD_TABLE_SPAN = "bad-table-span", Recovery;
+    UNEVEN_TABLE_ROW = "uneven-table-row", Lint;
+    MISSING_TABLE_CELL_SPACE = "missing-table-cell-space", Recovery;
+    UNCLOSED_TABLE_ROW = "unclosed-table-row", Recovery;
 );
 
 impl Diagnostic {
@@ -167,6 +171,36 @@ impl Diagnostic {
         } else {
             Self::new(SKIPPED_LIST_LEVEL.name, loc, format!("list starts at depth {depth}"))
         }
+    }
+
+    pub(crate) fn nonrectangular_cell_spen(origin: Loc, stray: Loc) -> Self {
+        Self::new(BAD_TABLE_SPAN.name, origin, "non-rectangular table cell span")
+            .label("this cell's span is invalid")
+            .secondary(stray, "this cell makes the span non-rectangular")
+    }
+
+    pub(crate) fn span_in_first(loc: Loc, marker: &str) -> Self {
+        Self::new(BAD_TABLE_SPAN.name, loc, format!("|{marker} has no cell to refer to"))
+            .label("this marker is ignored")
+    }
+
+    pub(crate) fn missing_cell_space(loc: Loc) -> Self {
+        Self::new(MISSING_TABLE_CELL_SPACE.name, loc, "table cell is missing a space")
+            .label("expected a space after this")
+    }
+
+    pub(crate) fn uneven_table_row(loc: Loc, expected: usize, found: usize) -> Self {
+        Self::new(
+            UNEVEN_TABLE_ROW.name,
+            loc,
+            format!("table row has {found} cells instead of {expected}"),
+        )
+        // .label("row has a different number of cells")
+    }
+
+    pub(crate) fn unclosed_table_row(loc: Loc) -> Self {
+        Self::new(UNCLOSED_TABLE_ROW.name, loc, "unclosed table row")
+            .label("the remaining text is recovered as a plain cell")
     }
 }
 

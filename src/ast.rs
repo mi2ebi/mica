@@ -166,6 +166,20 @@ pub(crate) struct Item {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct Row {
+    pub(crate) cells: Vec<Cell>,
+    pub(crate) attrs: Attrs,
+}
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct Cell {
+    pub(crate) header: bool,
+    pub(crate) kids: Vec<Block>,
+    pub(crate) attrs: Attrs,
+    pub(crate) colspan: usize,
+    pub(crate) rowspan: usize,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum Block {
     Para { bare: bool, kids: Vec<Inline>, attrs: Attrs },
     Heading { level: u8, kids: Vec<Inline>, attrs: Attrs },
@@ -173,4 +187,5 @@ pub(crate) enum Block {
     Code { lang: Option<String>, text: String, attrs: Attrs },
     Quote { kids: Vec<Self>, attrs: Attrs },
     List { kind: ListKind, items: Vec<Item>, attrs: Attrs },
+    Table { caption: Vec<Inline>, head: Vec<Row>, body: Vec<Row>, attrs: Attrs },
 }

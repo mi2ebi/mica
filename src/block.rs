@@ -1,7 +1,7 @@
 //! Splits the token stream into lines and groups lines into blocks.
 
 use crate::{
-    ast::{Attrs, Block, Item, ItemKind, trim_edges},
+    ast::{Attrs, Block, Inline, Item, ItemKind, trim_edges},
     chars::trim_sp,
     diag::Diagnostic,
     inline::{
@@ -11,6 +11,7 @@ use crate::{
     lines::{Line, chunk_ranges, is_blank, split_lines},
     loc::Loc,
     syntax::parse_fence_info,
+    table::{self, Content, RowParts, Slot},
     token::{
         Token,
         TokenKind::{Bare, Dashes, FenceClose, FenceOpen, Hashes, Indent, Newline, OpenBrace, Raw},
@@ -45,12 +46,15 @@ enum Kind {
     AttrLine { attrs: Attrs, loc: Loc },
     Heading { level: u8, attrs: Attrs, content: usize },
     HRule { attrs: Attrs },
+    TableRow(RowParts),
+    Caption { content: usize },
     Other,
     Fence,
     Line { container: Container, attrs: Attrs, marker: Loc, content: usize },
     Open { container: Container, attrs: Attrs, marker: Loc },
     Close { container: Container, loc: Loc },
     TooManyHashes { loc: Loc, len: usize },
+    TableClose { loc: Loc },
 }
 
 struct Para {
@@ -88,13 +92,22 @@ fn reach(tok_len: usize, lines: &[Line], spans: &[CodeSpan]) -> Vec<usize> {
 }
 
 #[derive(Default)]
+struct TableFrame {
+    caption: Vec<Inline>,
+    rows: Vec<RowParts>,
+    attrs: Attrs,
+}
+
+#[derive(Default)]
 struct Frame {
     out: Vec<Block>,
     para: Option<Para>,
+    table: Option<TableFrame>,
     pending: Option<(Attrs, Loc)>,
     last_heading: Option<(u8, Loc)>,
     list_stack: Vec<(usize, Loc)>,
 }
+
 struct Blocks<'a> {
     src: &'a str,
     toks: &'a [Token],
@@ -156,7 +169,8 @@ impl Blocks<'_> {
         None
     }
 
-    fn classify(&self, line: Line) -> Kind {
+    fn classify(&self, n: usize) -> Kind {
+        let line = self.lines[n];
         let line_toks = line.slice(self.toks);
         let Some(first) = line_toks.iter().find(|t| t.kind != Indent) else {
             return Kind::Blank;
@@ -172,6 +186,24 @@ impl Blocks<'_> {
         }
         if first.kind == FenceOpen {
             return Kind::Fence;
+        }
+        if !line_toks.iter().any(|t| t.kind == Raw) {
+            if let Some(row) = table::split_row(self.src, self.toks, line, &self.spans) {
+                return Kind::TableRow(row);
+            }
+            if n + 1 < self.lines.len()
+                && self.reach[n] == n
+                && self.src.as_bytes().get(first.loc.start) == Some(&b'+')
+                && matches!(self.src.as_bytes().get(first.loc.start + 1), Some(b' ' | b'\t'))
+                && table::split_row(self.src, self.toks, self.lines[n + 1], &self.spans).is_some()
+            {
+                return Kind::Caption { content: first.loc.start + 2 };
+            }
+        }
+        if !line_toks.iter().any(|t| t.kind == Raw)
+            && self.src[first.loc.start ..].starts_with(":|")
+        {
+            return Kind::TableClose { loc: Loc::new(first.loc.start, first.loc.start + 2) };
         }
         if let Some(kind) = self.marker(line_toks) {
             return kind;
@@ -233,6 +265,146 @@ impl Blocks<'_> {
         attrs
     }
 
+    fn find_table_closer(&self, start: usize, hi: usize) -> Option<(usize, usize)> {
+        let mut depth = 1;
+        let mut n = start + 1;
+        while n < hi {
+            let end = self.extent(n, hi);
+            let line = self.lines[n];
+            let line_toks = line.slice(self.toks);
+            let first = line_toks.iter().find(|t| t.kind != Indent);
+            if !line_toks.iter().any(|t| t.kind == Raw)
+                && let Some(first) = first
+                && self.src[first.loc.start ..].starts_with(":|")
+            {
+                depth -= 1;
+                let pipe = first.loc.start + 1;
+                if depth == 0 {
+                    return Some((n, pipe));
+                }
+                if let Some(parts) =
+                    table::split_row_from(self.src, self.toks, line, &self.spans, pipe)
+                    && parts.cells.last().is_some_and(|cell| {
+                        matches!(&cell.slot, Slot::Cell { content: Content::Opening, .. })
+                    })
+                {
+                    depth += 1;
+                }
+            } else if let Kind::TableRow(parts) = self.classify(n)
+                && matches!(&parts.cells.last()?.slot, Slot::Cell { content: Content::Opening, .. })
+            {
+                depth += 1;
+            }
+            n = end + 1;
+        }
+        None
+    }
+
+    fn parse_table_row(
+        &mut self,
+        mut parts: RowParts,
+        start: usize,
+        hi: usize,
+    ) -> (RowParts, usize) {
+        let mut opener_line = start;
+        loop {
+            let Some(index) = parts.cells.iter().rposition(|cell| {
+                matches!(&cell.slot, Slot::Cell { content: Content::Opening, .. })
+            }) else {
+                return (parts, opener_line);
+            };
+            let marker = parts.cells[index].marker;
+            let Some((close_line, close_pipe)) = self.find_table_closer(opener_line, hi) else {
+                self.diags.push(Diagnostic::unclosed_block(marker, "table cell"));
+                let kids = self.parse_child(opener_line + 1, hi);
+                if let Slot::Cell { content, .. } = &mut parts.cells[index].slot {
+                    *content = Content::Blocks(kids);
+                }
+                return (parts, hi.saturating_sub(1));
+            };
+            let kids = self.parse_child(opener_line + 1, close_line);
+            if let Slot::Cell { content, .. } = &mut parts.cells[index].slot {
+                *content = Content::Blocks(kids);
+            }
+            let continuation = table::split_row_from(
+                self.src,
+                self.toks,
+                self.lines[close_line],
+                &self.spans,
+                close_pipe,
+            )
+            .unwrap_or_else(|| {
+                let line_toks = self.lines[close_line].slice(self.toks);
+                let end = line_toks.last().map_or(close_pipe + 1, |t| t.loc.end);
+                self.diags
+                    .push(Diagnostic::unclosed_table_row(Loc::new(close_pipe - 1, close_pipe + 1)));
+                RowParts {
+                    cells: vec![table::CellPart {
+                        slot: Slot::Cell {
+                            header: false,
+                            attrs: Attrs::default(),
+                            content: Content::Inline(Loc::new(close_pipe + 1, end)),
+                        },
+                        marker: Loc::new(close_pipe, close_pipe + 1),
+                        extent: Loc::new(close_pipe, end),
+                        unspaced: [None, None],
+                    }],
+                    attrs: Attrs::default(),
+                }
+            });
+            parts.cells.extend(continuation.cells);
+            parts.attrs.merge(continuation.attrs);
+            opener_line = close_line;
+        }
+    }
+
+    fn push_table_row(&mut self, mut parts: RowParts, caption: Vec<Inline>) {
+        if self.frame.table.is_none() {
+            let attrs = self.take_attrs(Attrs::default());
+            self.frame.table = Some(TableFrame { caption, rows: vec![], attrs });
+        }
+        for part in &mut parts.cells {
+            for loc in part.unspaced.into_iter().flatten() {
+                self.diags.push(Diagnostic::missing_cell_space(loc));
+            }
+            let Slot::Cell { content: cell_content, .. } = &mut part.slot else {
+                continue;
+            };
+            let Content::Inline(content) = cell_content else {
+                continue;
+            };
+            let content = *content;
+            let leaf = self
+                .toks
+                .iter()
+                .filter(|t| t.loc.end > content.start && t.loc.start < content.end)
+                .map(|t| Token {
+                    loc: Loc::new(t.loc.start.max(content.start), t.loc.end.min(content.end)),
+                    ..t.clone()
+                })
+                .collect::<Vec<_>>();
+            let mut kids = resolve_leaf(self.src, &leaf, self.diags);
+            trim_edges(&mut kids);
+            *cell_content = Content::Blocks(if kids.is_empty() {
+                vec![]
+            } else {
+                vec![Block::Para { bare: true, kids, attrs: Attrs::default() }]
+            });
+        }
+        self.frame.table.as_mut().unwrap().rows.push(parts);
+    }
+
+    fn flush_table(&mut self) {
+        let Some(table) = self.frame.table.take() else { return };
+        let (head, body) = table::resolve(table.rows, self.diags);
+        self.frame.out.push(Block::Table {
+            caption: table.caption,
+            head,
+            body,
+            attrs: table.attrs,
+        });
+    }
+
     fn push_item(&mut self, depth: usize, item: Item, marker: Loc) {
         fn descend(blocks: &mut Vec<Block>, depth: usize) -> &mut Vec<Block> {
             if depth == 0
@@ -243,7 +415,6 @@ impl Blocks<'_> {
             let Block::List { items, .. } = blocks.last_mut().unwrap() else { unreachable!() };
             descend(&mut items.last_mut().unwrap().kids, depth - 1)
         }
-
         let kind = item.kind.list_kind();
         let Frame { out, pending, list_stack, .. } = &mut self.frame;
         if !matches!(out.last(), Some(Block::List { .. })) {
@@ -396,7 +567,7 @@ impl Blocks<'_> {
         let mut depth = 1;
         let mut k = n + 1;
         while k < hi {
-            match self.classify(self.lines[k]) {
+            match self.classify(k) {
                 Kind::Open { container: found, .. } if found == container => depth += 1,
                 Kind::Close { container: found, .. } if found == container => {
                     depth -= 1;
@@ -428,10 +599,28 @@ impl Blocks<'_> {
 
     fn parse_lines(&mut self, lo: usize, hi: usize) {
         let mut n = lo;
+        let mut caption: Vec<Inline> = vec![];
         while n < hi {
             let end = self.extent(n, hi);
-            match self.classify(self.lines[n]) {
+            let mut next = end + 1;
+            let kind = self.classify(n);
+            if !matches!(&kind, Kind::TableRow(_)) {
+                self.flush_table();
+            }
+            match kind {
                 Kind::Other => self.extend_para(n, end),
+                Kind::TableRow(parts) => {
+                    self.flush();
+                    let (parts, last) = self.parse_table_row(parts, n, hi);
+                    self.push_table_row(parts, std::mem::take(&mut caption));
+                    next = last + 1;
+                }
+                Kind::Caption { content } => {
+                    self.flush();
+                    let toks = self.lines[n].slice(self.toks);
+                    caption = resolve_leaf(self.src, &Blocks::leaf_from(toks, content), self.diags);
+                    trim_edges(&mut caption);
+                }
                 Kind::Blank => {
                     self.flush();
                     self.frame.list_stack.clear();
@@ -543,10 +732,15 @@ impl Blocks<'_> {
                     self.diags.push(Diagnostic::too_many_hashes(loc, len));
                     self.extend_para(n, end);
                 }
+                Kind::TableClose { loc } => {
+                    self.flush();
+                    self.diags.push(Diagnostic::stray_closer(loc, "|:"));
+                }
             }
-            n = end + 1;
+            n = next;
         }
         self.flush();
+        self.flush_table();
         self.diagnose_dangling_attrs();
     }
 }

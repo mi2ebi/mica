@@ -11,6 +11,7 @@ mod lines;
 mod loc;
 pub mod report;
 mod syntax;
+mod table;
 #[cfg(test)] mod tests;
 mod token;
 mod verbatim;

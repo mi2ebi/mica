@@ -76,6 +76,12 @@ const SOURCES: &[&str] = &[
     ";{.x} a\n=:{.y}\nb\n:=",
     "=:\n;:\n:=\n:;",
     ":=",
+    "+ c\n|* a |<b |{.x}",
+    "| a |< |\n|^ |< |",
+    "|:{.x}\n| a |\n:| b |:\n:|",
+    "|*:\n```\n:|",
+    "| `a\n|` |",
+    "|語 | é|",
 ];
 
 fn survives(s: &str) -> bool { catch_unwind(|| drop(render(s))).is_ok() }

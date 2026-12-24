@@ -243,6 +243,74 @@ fn definition_lists() {
 }
 
 #[test]
+fn tables() {
+    let cell = |tag: &str, a: &str, s: &str| format!("<{tag}{a}>\n{s}</{tag}>\n");
+    let td = |s: &str| cell("td", "", s);
+    let th = |s: &str| cell("th", "", s);
+    let tr = |cells: &[String]| format!("<tr>\n{}</tr>\n", cells.concat());
+    let body = |rows: &[String]| format!("<table>\n<tbody>\n{}</tbody>\n</table>\n", rows.concat());
+    let one = |s: &str| body(&[tr(&[td(s)])]);
+    let (a, b, c) = (td("a\n"), td("b\n"), td("c\n"));
+    let cases: Vec<(&str, String)> = vec![
+        ("| a | b |", body(&[tr(&[a.clone(), b.clone()])])),
+        (
+            "|* a |\n| b |",
+            format!(
+                "<table>\n<thead>\n{}</thead>\n<tbody>\n{}</tbody>\n</table>\n",
+                tr(&[th("a\n")]),
+                tr(std::slice::from_ref(&b))
+            ),
+        ),
+        (
+            "+ *c*\n| a |",
+            format!(
+                "<table>\n<caption><b>c</b></caption>\n<tbody>\n{}</tbody>\n</table>\n",
+                tr(std::slice::from_ref(&a))
+            ),
+        ),
+        ("+ y", "<p>+ y</p>\n".into()),
+        ("x\n+ y", "<p>x\n+ y</p>\n".into()),
+        ("| a |< |", body(&[tr(&[cell("td", " colspan=\"2\"", "a\n")])])),
+        (
+            "| a | b |\n|^ | c |",
+            body(&[
+                tr(&[cell("td", " rowspan=\"2\"", "a\n"), b.clone()]),
+                tr(std::slice::from_ref(&c)),
+            ]),
+        ),
+        (
+            "| a |< |\n|^ |< |",
+            body(&[tr(&[cell("td", " rowspan=\"2\" colspan=\"2\"", "a\n")]), tr(&[])]),
+        ),
+        ("| a |< |\n|^ | b |", body(&[tr(&[a, td("")]), tr(&[td(""), b])])),
+        ("| |", one("")),
+        ("| < |", one("&lt;\n")),
+        ("|<b |", one("&lt;b\n")),
+        ("|b |", one("b\n")),
+        ("| b|", one("b\n")),
+        ("| `a |b` |", one("<code>a |b</code>\n")),
+        ("| a \\| b |", one("a | b\n")),
+        ("| x", "<p>| x</p>\n".into()),
+        (
+            "{.t}\n|{.c} a |{.r}",
+            "<table class=\"t\">\n<tbody>\n<tr class=\"r\">\n<td \
+             class=\"c\">\na\n</td>\n</tr>\n</tbody>\n</table>\n"
+                .into(),
+        ),
+        ("| a |\n{.x}\n| b |", one("a\n") + &one("b\n").replace("<table>", "<table class=\"x\">")),
+        ("|:\n# h\n:|", one("<h1>h</h1>\n")),
+        ("|:\na\n\nb\n:| c |", body(&[tr(&[td("<p>a</p>\n<p>b</p>\n"), c])])),
+        ("|:\na\n:|:\nb\n:|", body(&[tr(&[td("<p>a</p>\n"), td("<p>b</p>\n")])])),
+        ("|:\n| a |\n:|", one(&one("a\n"))),
+        ("|:\n```\n:|\n```\n:|", one("<pre><code>:|\n</code></pre>\n")),
+        ("|:\na\n:| x", body(&[tr(&[td("<p>a</p>\n"), td("x\n")])])),
+    ];
+    for (src, want) in cases {
+        assert_eq!(render(src), want, "input {src:?}");
+    }
+}
+
+#[test]
 fn attr_keys() {
     let cases = [
         ("{class='a b' .c}\nx", "<p class=\"a b c\">x</p>\n"),
