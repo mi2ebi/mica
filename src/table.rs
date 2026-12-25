@@ -262,22 +262,19 @@ struct CellData {
     kids: Vec<Block>,
     colspan: usize,
     rowspan: usize,
-    marker: Loc,
 }
 
 impl CellData {
-    fn new(header: bool, attrs: Attrs, content: Content, marker: Loc) -> Self {
+    fn new(header: bool, attrs: Attrs, content: Content) -> Self {
         let kids = match content {
             Content::Blocks(kids) => kids,
             Content::Inline(_) | Content::Opening => vec![],
         };
 
-        Self { header, attrs, kids, colspan: 1, rowspan: 1, marker }
+        Self { header, attrs, kids, colspan: 1, rowspan: 1 }
     }
 
-    fn empty(marker: Loc) -> Self {
-        Self::new(false, Attrs::default(), Content::Blocks(vec![]), marker)
-    }
+    fn empty() -> Self { Self::new(false, Attrs::default(), Content::Blocks(vec![])) }
 
     fn into_cell(self) -> Cell {
         Cell {
@@ -291,11 +288,13 @@ impl CellData {
 }
 
 type Coord = (usize, usize);
+struct Grid {
+    cells: Vec<Vec<Option<CellData>>>,
+    owners: Vec<Vec<Coord>>,
+    attrs: Vec<Attrs>,
+}
 
-fn owners(
-    rows: Vec<RowParts>,
-    diags: &mut Vec<Diagnostic>,
-) -> (Vec<Vec<Option<CellData>>>, Vec<Vec<Coord>>, Vec<Attrs>) /* aeful */ {
+fn owners(rows: Vec<RowParts>, diags: &mut Vec<Diagnostic>) -> Grid {
     let mut grid = Vec::with_capacity(rows.len());
     let mut owners: Vec<Vec<(usize, usize)>> = Vec::with_capacity(rows.len());
     let mut attrs = Vec::with_capacity(rows.len());
@@ -305,7 +304,7 @@ fn owners(
         for (c, part) in row.cells.into_iter().enumerate() {
             match part.slot {
                 Slot::Cell { header, attrs, content } => {
-                    cells.push(Some(CellData::new(header, attrs, content, part.marker)));
+                    cells.push(Some(CellData::new(header, attrs, content)));
                     row_owners.push((r, c));
                 }
                 Slot::Left if c > 0 => {
@@ -318,12 +317,12 @@ fn owners(
                 }
                 Slot::Left => {
                     diags.push(Diagnostic::span_in_first(part.marker, "<"));
-                    cells.push(Some(CellData::empty(part.marker)));
+                    cells.push(Some(CellData::empty()));
                     row_owners.push((r, c));
                 }
                 Slot::Up => {
                     diags.push(Diagnostic::span_in_first(part.marker, "^"));
-                    cells.push(Some(CellData::empty(part.marker)));
+                    cells.push(Some(CellData::empty()));
                     row_owners.push((r, c));
                 }
             }
@@ -332,7 +331,7 @@ fn owners(
         owners.push(row_owners);
         attrs.push(row.attrs);
     }
-    (grid, owners, attrs)
+    Grid { cells: grid, owners, attrs }
 }
 
 fn apply_spans(
@@ -381,7 +380,7 @@ fn apply_spans(
             diags.push(Diagnostic::nonrectangular_cell_spen(origin_loc, stray_loc));
             for &(r, c) in positions {
                 if (r, c) != origin {
-                    grid[r][c] = Some(CellData::empty(stray_loc));
+                    grid[r][c] = Some(CellData::empty());
                     owners[r][c] = (r, c);
                 }
             }
@@ -424,12 +423,13 @@ pub(crate) fn resolve(rows: Vec<RowParts>, diags: &mut Vec<Diagnostic>) -> (Vec<
     }
     let extents: Vec<Vec<Loc>> =
         rows.iter().map(|row| row.cells.iter().map(|cell| cell.extent).collect()).collect();
-    let (mut grid, mut owners, attrs) = owners(rows, diags);
-    apply_spans(&extents, &mut grid, &mut owners, diags);
-    let head_len = head_len(&grid, &owners);
+    let mut grid = owners(rows, diags);
+    apply_spans(&extents, &mut grid.cells, &mut grid.owners, diags);
+    let head_len = head_len(&grid.cells, &grid.owners);
     let mut resolved = grid
+        .cells
         .into_iter()
-        .zip(attrs)
+        .zip(grid.attrs)
         .map(|(cells, attrs)| Row {
             cells: cells.into_iter().flatten().map(CellData::into_cell).collect(),
             attrs,
