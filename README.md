@@ -14,11 +14,19 @@ adjacent nonblank lines are joined into a single paragraph. newlines are preserv
 
 **ascii whitespace** is a space u+0020 or a tab u+0009. block markers can have any amount of ascii whitespace before them and must have at least one ascii whitespace between itself and its content
 
+### attributes
+
+`{#id .class key=value flag}` in any order. attributes are often called **attrs** for short. `#` introduces an id, `.` introduces a class, and other entries are ordinary html attributes.
+
+values can be un- or single- or double-quoted. quoted values can contain spaces
+
+when attrs are attached directly to a marker or inline element, no whitespace may intervene between them and the thing they attach to. where each kind of attr can go is described alongside the relevant syntax below.
+
 ### verbatim and comments
 
 verbatim regions are created with backticks and win over everything wrt precedence, except possibly comments
 
-**inline verbatim regions** look like `` `this` ``, with at least 1 backtick and the same number of backticks on either side. they can span multiple lines, causing the newlines to become spaces. one leading and trailing space is stripped if both are present and the content isn't entirely whitespace. the *closing* run of backticks may be followed directly by attributes (below)
+**inline verbatim regions** look like `` `this` ``, with at least 1 backtick and the same number of backticks on either side. they can span multiple lines, causing the newlines to become spaces. one leading and trailing space is stripped if both are present and the content isn't entirely whitespace. attributes may follow the *closing* run of backticks directly
 
 **fenced verbatim regions** are similar except that the backticks are on their own lines, there are at least 3 backticks, and the *opening* fence can have an optional language and attributes, e.g.
 ````mic 
@@ -38,6 +46,44 @@ this becomes `<pre class="example"><code class="language-rust">fn main() {}</cod
 block comment
 %%%
 ```
+
+### inline
+
+| write   | get        |
+|---------|------------|
+| `*a*`   | `<b>`      |
+| `**a**` | `<strong>` |
+| `_a_`   | `<i>`      |
+| `__a__` | `<em>`     |
+| `^a^`   | `<sup>`    |
+| `^^a^^` | `<ins>`    |
+| `~a~`   | `<sub>`    |
+| `~~a~~` | `<del>`    |
+| `+a+`   | `<u>`      |
+| `;;a;;` | `<dfn>`    |
+
+`* ^ ~` are **permissive** and can work mid-word. `_ + ;` are **strict** and only work at word boundaries
+
+a backslash before punctuation or a symbol escapes it
+```
+\*not bold*
+```
+verbatim wins, though, so to prevent a verbatim region from forming you may only escape the *first opening* backtick
+
+a backslash immediately before a newline produces a hard break `<br />`
+
+brackets do a few different things:
+* **links:** `[a](href)`, `[a](<href with spaces>)`. destinations can contain balanced parentheses
+* **images**: `![alt](src)`. the alt can contain mica, but the formatting will be discarded, e.g. `![*b*](src)` will just result in `<img src="src" alt="b" />`
+* **spans:** `[span]{attrs}`
+
+attrs can follow an entire inline element directly, including styled text, code, links, images, and spans:
+```mic
+**strong**{.red}
+[a](https://example.com){.external}
+```
+
+without a destination or attrs, brackets are literal
 
 ### blocks
 
@@ -64,6 +110,15 @@ the same quoted p
 <> quoted bare p
 :>
 ```
+
+**attr lines** contain only attrs and attach to the next block. multiple consecutive attr lines merge together, and attrs disappear if there is no following block:
+```mic
+{#intro}
+{.important}
+# Introduction
+```
+
+**block attrs** go directly after an opening block marker, as with the heading and blockquote examples above
 
 ### lists
 
@@ -95,7 +150,7 @@ a list ends at a blank line or any other kind of block. switching between `*` an
 ```
 so a line item's text isn't wrapped in `<p>`, but paragraphs in a container item are
 
-attrs after the marker go on the item (`*{.done} a`, `*:{.done}`). an attr line goes on the whole list, so one in the middle of a list starts a new list
+attrs after the marker go on the item (`*{.done} a`, `*:{.done}`). an attr line before a list goes on the whole list, so one in the middle of a list starts a new list
 ```mic
 {.shopping}
 * milk
@@ -129,65 +184,39 @@ second paragraph
 ** pears
 ```
 
-### attributes
+### tables
 
-`{#id .class key=value flag}` in any order. attributes are often called **attrs** for short
-
-values can be un- or single- or double-quoted. quoted values can contain spaces
-
-attributes can go in three places:
-
-**attr lines** are attrs on their own line. they attach to the next block or disappear if there isn't one. multiple consecutive attr lines merge together.
+adjacent table rows form a table. most cells start with `| ` and end with ` |`. add `*` after the opening pipe to make it a header cell. the leading rows made up of header cells form the table's `<thead>`, with the remaining rows in `<tbody>`. to put a literal pipe inside a cell, use `\|`
 ```mic
-{#intro}
-{.important}
-# Introduction
+|* name |* age |
+| Alice | 21   |
 ```
 
-**block attrs** go directly after a(n opening) block marker:
+**cell attrs** go directly after the cell opener (and after `*`, if present). **row attrs** go directly after the final closing pipe. an attr line before the table attaches to the entire table
 ```mic
-#{.class} heading
->:{.pull}
-quoted stuff
-:>
+{.striped}
+|*{.key} name |* age |{.green}
+| Alice | 21 |
 ```
 
-**inline attrs** go directly after the entire thing they attach to:
+put `+ ` and a caption immediately before the first row to add a `<caption>`
 ```mic
-**strong**{.red}
-[a](https://example.com){.external}
++ *People*
+|* name |* age |
+| Alice | 21 |
 ```
 
-"directly" means no intervening whitespace is permitted either
-
-### inline
-
-| write   | get        |
-|---------|------------|
-| `*a*`   | `<b>`      |
-| `**a**` | `<strong>` |
-| `_a_`   | `<i>`      |
-| `__a__` | `<em>`     |
-| `^a^`   | `<sup>`    |
-| `^^a^^` | `<ins>`    |
-| `~a~`   | `<sub>`    |
-| `~~a~~` | `<del>`    |
-| `+a+`   | `<u>`      |
-| `;;a;;` | `<dfn>`    |
-
-`* ^ ~` are **permissive** and can work mid-word. `_ + ;` are **strict** and only work at word boundaries
-
-a backslash before punctuation or a symbol escapes it
+for a cell that needs block content, end the row line with `|:` and close the cell with `:|`. the contents are parsed as ordinary blocks, so paragraphs keep their `<p>` tags. the row can continue after the closing marker; write `:|:` to close one block cell and open another in the same row.
+```mic
+|:
+# notes
+* one
+* two
+:| ordinary cell |
 ```
-\*not bold*
+
+for rowspans and colspans, `|<` extends the cell immediately to the left, and `|^` extends the cell immediately above. use these in place of a cell's content. the resulting span must be rectangular
+```mic
+| a |< |
+|^ |< |
 ```
-verbatim wins, though, so to prevent a verbatim region from forming you may only escape the *first opening* backtick
-
-a backslash immediately before a newline produces a hard break `<br />`
-
-brackets do a few different things:
-* **links:** `[a](href)`, `[a](<href with spaces>)`. destinations can contain balanced parentheses
-* **images**: `![alt](src)`. the alt can contain mica, but the formatting will be discarded, e.g. `![*b*](src)` will just result in `<img src="src" alt="b" />`
-* **spans:** `[span]{attrs}`
-
-without a destination or attrs, brackets are literal

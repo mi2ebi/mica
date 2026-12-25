@@ -22,7 +22,9 @@ fn first_non_indent(line_toks: &[Token]) -> Option<usize> {
 }
 
 fn whitespace_after(src: &str, line_toks: &[Token], from: usize) -> bool {
-    let Some(last) = line_toks.last() else { return false };
+    let Some(last) = line_toks.last() else {
+        return false;
+    };
     trim_sp(&src[from .. last.loc.end]).is_empty()
 }
 

@@ -219,7 +219,9 @@ impl Blocks<'_> {
         };
         match first.kind {
             Hashes if (1 ..= 6).contains(&len) => {
-                let Some((attrs, end)) = after(first.loc) else { return Kind::Other };
+                let Some((attrs, end)) = after(first.loc) else {
+                    return Kind::Other;
+                };
                 if matches!(self.src.as_bytes().get(end), Some(b' ' | b'\t')) {
                     #[allow(clippy::cast_possible_truncation, reason = "len is at most 6")]
                     Kind::Heading { level: len as u8, attrs, content: end + 1 }
@@ -228,14 +230,18 @@ impl Blocks<'_> {
                 }
             }
             Hashes => {
-                let Some((_, end)) = after(first.loc) else { return Kind::Other };
+                let Some((_, end)) = after(first.loc) else {
+                    return Kind::Other;
+                };
                 if matches!(self.src.as_bytes().get(end), Some(b' ' | b'\t')) {
                     return Kind::TooManyHashes { loc: first.loc, len };
                 }
                 Kind::Other
             }
             Dashes if len >= 3 => {
-                let Some((attrs, end)) = after(first.loc) else { return Kind::Other };
+                let Some((attrs, end)) = after(first.loc) else {
+                    return Kind::Other;
+                };
                 let line_end = line_toks[line_toks.len() - 1].loc.end;
                 if trim_sp(&self.src[end .. line_end]).is_empty() {
                     Kind::HRule { attrs }
@@ -255,7 +261,9 @@ impl Blocks<'_> {
     }
 
     fn diagnose_dangling_attrs(&mut self) {
-        let Some((_, loc)) = self.frame.pending.take() else { return };
+        let Some((_, loc)) = self.frame.pending.take() else {
+            return;
+        };
         self.diags.push(Diagnostic::unattached_attrs(loc, "no block directly follows these", None));
     }
 
@@ -395,7 +403,9 @@ impl Blocks<'_> {
     }
 
     fn flush_table(&mut self) {
-        let Some(table) = self.frame.table.take() else { return };
+        let Some(table) = self.frame.table.take() else {
+            return;
+        };
         let (head, body) = table::resolve(table.rows, self.diags);
         self.frame.out.push(Block::Table {
             caption: table.caption,
@@ -448,7 +458,9 @@ impl Blocks<'_> {
     }
 
     fn flush(&mut self) {
-        let Some(para) = self.frame.para.take() else { return };
+        let Some(para) = self.frame.para.take() else {
+            return;
+        };
         let Para { first, last, container, trims } = para;
         let mut leaf = if trims.is_empty() {
             self.toks[self.lines[first].toks.start .. self.lines[last].toks.end].to_vec()
